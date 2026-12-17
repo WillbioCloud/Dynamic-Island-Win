@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, GetClipboardData,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -197,10 +197,11 @@ unsafe fn handle_clipboard_update() {
 unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
     if fmt_can_include != 0 && IsClipboardFormatAvailable(fmt_can_include).is_ok() {
         if let Ok(handle) = GetClipboardData(fmt_can_include) {
-            let ptr = GlobalLock(std::mem::transmute(handle)) as *const u32;
+            let hglobal = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglobal) as *const u32;
             if !ptr.is_null() {
                 let allowed = *ptr != 0;
-                let _ = GlobalUnlock(std::mem::transmute(handle));
+                let _ = GlobalUnlock(hglobal);
                 if !allowed {
                     return None;
                 }
@@ -213,7 +214,8 @@ unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
     }
 
     let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
-    let ptr = GlobalLock(std::mem::transmute(handle)) as *const u16;
+    let hglobal = HGLOBAL(handle.0);
+    let ptr = GlobalLock(hglobal) as *const u16;
     if ptr.is_null() {
         return None;
     }
@@ -224,6 +226,6 @@ unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
     }
     let slice = std::slice::from_raw_parts(ptr, len);
     let result = String::from_utf16_lossy(slice);
-    let _ = GlobalUnlock(std::mem::transmute(handle));
+    let _ = GlobalUnlock(hglobal);
     Some(result)
 }
