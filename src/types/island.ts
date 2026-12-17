@@ -8,6 +8,8 @@ export interface MediaInfo {
   is_playing: boolean;
   app_id: string;
   thumbnail_base64: string | null;
+  position_secs: number;
+  duration_secs: number;
 }
 
 export interface ClipboardItem {
@@ -21,4 +23,11 @@ export interface SystemStats {
   ram_used_gb: number;
   ram_total_gb: number;
   ram_percent: number;
+}
+
+export interface IslandSettings {
+  theme: ThemePreference;
+  enabledTabs: Record<IslandTab, boolean>;
+  topOffset: number;
+  showAudioBars: boolean;
 }
