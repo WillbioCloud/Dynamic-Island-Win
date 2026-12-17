@@ -27,19 +27,19 @@ const SPRING_TRANSITION: Transition = {
   mass: 0.8,
 };
 
-// Container fixo: 440x360px (GPU-only via clip-path, sem animar width/height/border-radius)
-// Recolhido:  184x36px  -> inset(0px 128px 324px 128px round 18px)
-// Expandido:  440x188px -> inset(0px 0px 172px 0px round 28px)
-// Settings:   440x360px -> inset(0px 0px 0px 0px round 28px)
+// Container fixo: 440x378px (GPU-only via clip-path, sem animar width/height/border-radius)
+// Recolhido:  188x36px  -> inset(0px 126px 342px 126px round 18px)
+// Expandido:  440x204px -> inset(0px 0px 174px 0px round 32px)
+// Settings:   440x378px -> inset(0px 0px 0px 0px round 32px)
 const CLIP_VARIANTS = {
   collapsed: {
-    clipPath: "inset(0px 128px 324px 128px round 18px)",
+    clipPath: "inset(0px 126px 342px 126px round 18px)",
   },
   expanded: {
-    clipPath: "inset(0px 0px 172px 0px round 28px)",
+    clipPath: "inset(0px 0px 174px 0px round 32px)",
   },
   settings: {
-    clipPath: "inset(0px 0px 0px 0px round 28px)",
+    clipPath: "inset(0px 0px 0px 0px round 32px)",
   },
 };
 
@@ -57,6 +57,7 @@ export function DynamicIsland() {
   const [isAnimating, setIsAnimating] = useState(false);
 
   const [media, setMedia] = useState<MediaInfo | null>(null);
+  const [audioPeak, setAudioPeak] = useState(0);
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
 
   const resolvedTheme = useSystemTheme(settings.theme);
@@ -73,11 +74,17 @@ export function DynamicIsland() {
     }
   }, [visibleTabs, settings.enabledTabs, activeTab]);
 
-  // Sincroniza o modo atual com o retângulo de hit-test do Rust (0=collapsed, 1=expanded, 2=settings)
   useEffect(() => {
     const modeCode = mode === "settings" ? 2 : mode === "expanded" ? 1 : 0;
     invoke("set_island_mode", { mode: modeCode }).catch(() => {});
   }, [mode]);
+
+  // Liga o medidor WASAPI no Rust SOMENTE quando houver música tocando e barrinhas ativas (0% CPU em idle)
+  useEffect(() => {
+    const shouldMeter = Boolean(media?.is_playing && settings.showAudioBars);
+    invoke("set_audio_meter_active", { active: shouldMeter }).catch(() => {});
+    if (!shouldMeter) setAudioPeak(0);
+  }, [media?.is_playing, settings.showAudioBars]);
 
   useEffect(() => {
     invoke("set_island_top_offset", { offsetY: settings.topOffset }).catch(
@@ -116,10 +123,15 @@ export function DynamicIsland() {
       setMedia(event.payload);
     });
 
+    const unlistenPeak = listen<number>("audio-peak", (event) => {
+      setAudioPeak(event.payload);
+    });
+
     return () => {
       unlistenHover.then((fn) => fn());
       unlistenClip.then((fn) => fn());
       unlistenMedia.then((fn) => fn());
+      unlistenPeak.then((fn) => fn());
     };
   }, [refreshClipboard]);
 
@@ -139,8 +151,8 @@ export function DynamicIsland() {
   };
 
   const surfaceClass = isDark
-    ? "bg-black text-white border border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.65)]"
-    : "bg-white text-neutral-950 border border-black/10 shadow-[0_12px_36px_rgba(0,0,0,0.18)]";
+    ? "bg-black text-white border border-white/10 shadow-[0_14px_40px_rgba(0,0,0,0.7)]"
+    : "bg-white text-neutral-950 border border-black/10 shadow-[0_14px_40px_rgba(0,0,0,0.18)]";
 
   return (
     <LazyMotion features={domAnimation} strict>
@@ -155,16 +167,16 @@ export function DynamicIsland() {
           style={{
             willChange: isAnimating ? "clip-path, transform" : "auto",
           }}
-          className={`pointer-events-auto relative w-[440px] h-[360px] overflow-hidden transition-colors duration-200 ${surfaceClass}`}
+          className={`pointer-events-auto relative w-[440px] h-[378px] overflow-hidden transition-colors duration-200 ${surfaceClass}`}
         >
-          {/* Estado Recolhido — Essência Apple: mini capa na esquerda + waveform na direita */}
+          {/* Estado Recolhido — Essência Apple: mini capa na esquerda + 6 barrinhas reativas na direita */}
           <m.div
             animate={{
               opacity: mode === "collapsed" ? 1 : 0,
               scale: mode === "collapsed" ? 1 : 0.92,
             }}
             transition={{ duration: 0.14 }}
-            className="absolute top-0 left-[128px] w-[184px] h-[36px] flex items-center justify-between gap-2 px-3"
+            className="absolute top-0 left-[126px] w-[188px] h-[36px] flex items-center justify-between gap-2 px-3"
             style={{ pointerEvents: mode === "collapsed" ? "auto" : "none" }}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -172,26 +184,26 @@ export function DynamicIsland() {
                 <img
                   src={`data:image/png;base64,${media.thumbnail_base64}`}
                   alt=""
-                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                  className="w-5 h-5 rounded-[6px] object-cover shrink-0"
                 />
               ) : (
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${
-                    media?.is_playing ? "bg-emerald-500" : "bg-neutral-500"
+                    media?.is_playing ? "bg-[#34C759]" : "bg-neutral-500"
                   }`}
                 />
               )}
-              <span className="text-[11px] font-medium tracking-tight truncate">
+              <span className="text-[11.5px] font-medium tracking-[-0.015em] truncate">
                 {media?.title ? media.title : "Dynamic Island"}
               </span>
             </div>
 
             {settings.showAudioBars && media?.title && (
-              <AudioBars isPlaying={media.is_playing} isDark={isDark} compact />
+              <AudioBars isPlaying={media.is_playing} peak={audioPeak} compact />
             )}
           </m.div>
 
-          {/* Estado Expandido (440x188px) */}
+          {/* Estado Expandido (440x204px) */}
           <m.div
             animate={{
               opacity: mode === "expanded" ? 1 : 0,
@@ -199,7 +211,7 @@ export function DynamicIsland() {
               y: mode === "expanded" ? 0 : -6,
             }}
             transition={SPRING_TRANSITION}
-            className="absolute top-0 left-0 w-[440px] h-[188px] p-4 flex flex-col justify-between"
+            className="absolute top-0 left-0 w-[440px] h-[204px] px-4 pt-3.5 pb-3.5 flex flex-col justify-between"
             style={{
               pointerEvents: mode === "expanded" ? "auto" : "none",
             }}
@@ -212,14 +224,14 @@ export function DynamicIsland() {
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium tracking-[-0.01em] transition-colors ${
                         isActive
                           ? isDark
                             ? "bg-white text-black"
                             : "bg-black text-white"
                           : isDark
-                          ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
-                          : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
+                          ? "text-white/55 hover:bg-white/10 hover:text-white"
+                          : "text-black/55 hover:bg-black/8 hover:text-black"
                       }`}
                     >
                       {tab.label}
@@ -233,10 +245,10 @@ export function DynamicIsland() {
                   onClick={cycleTheme}
                   className={`p-1.5 rounded-full transition-colors ${
                     isDark
-                      ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
-                      : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
+                      ? "text-white/55 hover:bg-white/10 hover:text-white"
+                      : "text-black/55 hover:bg-black/8 hover:text-black"
                   }`}
-                  title={`Tema: ${settings.theme} (clique para alternar)`}
+                  title={`Tema: ${settings.theme}`}
                 >
                   {settings.theme === "system" ? (
                     <Monitor className="w-3.5 h-3.5" />
@@ -250,23 +262,24 @@ export function DynamicIsland() {
                   onClick={() => setMode("settings")}
                   className={`p-1.5 rounded-full transition-colors ${
                     isDark
-                      ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
-                      : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
+                      ? "text-white/55 hover:bg-white/10 hover:text-white"
+                      : "text-black/55 hover:bg-black/8 hover:text-black"
                   }`}
-                  title="Configurações"
+                  title="Ajustes"
                 >
                   <Settings className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 mt-2.5 min-h-0">
+            <div className="flex-1 mt-2 min-h-0">
               {activeTab === "media" && (
                 <MediaWidget
                   media={media}
                   isDark={isDark}
                   isExpanded={mode === "expanded"}
                   showAudioBars={settings.showAudioBars}
+                  audioPeak={audioPeak}
                 />
               )}
               {activeTab === "clipboard" && (
@@ -286,7 +299,7 @@ export function DynamicIsland() {
             </div>
           </m.div>
 
-          {/* Estado Configurações Integrado (440x360px — mesmo WebView2, zero RAM extra) */}
+          {/* Estado Ajustes Integrado (440x378px) */}
           <m.div
             animate={{
               opacity: mode === "settings" ? 1 : 0,
@@ -294,7 +307,7 @@ export function DynamicIsland() {
               y: mode === "settings" ? 0 : 8,
             }}
             transition={SPRING_TRANSITION}
-            className="absolute top-0 left-0 w-[440px] h-[360px] p-4"
+            className="absolute top-0 left-0 w-[440px] h-[378px] p-4"
             style={{
               pointerEvents: mode === "settings" ? "auto" : "none",
             }}

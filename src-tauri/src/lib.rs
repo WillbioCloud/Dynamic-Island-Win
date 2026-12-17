@@ -1,5 +1,6 @@
 mod platform;
 
+use platform::audio_meter::{spawn_audio_meter, AudioMeterController};
 use platform::clipboard_listener::{
     spawn_clipboard_listener, write_text_to_clipboard, ClipboardItem, ClipboardState,
 };
@@ -24,6 +25,11 @@ fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> 
 #[tauri::command]
 fn set_island_mode(hit: State<'_, Arc<IslandHitState>>, mode: u8) {
     hit.mode.store(mode.min(2), Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn set_audio_meter_active(meter: State<'_, Arc<AudioMeterController>>, active: bool) {
+    meter.set_active(active);
 }
 
 #[tauri::command]
@@ -117,29 +123,28 @@ fn get_system_stats(state: State<'_, Arc<SystemStatsState>>) -> SystemStats {
 pub fn run() {
     let clipboard_state = Arc::new(ClipboardState::new());
     let stats_state = Arc::new(SystemStatsState::new());
+    let audio_meter = Arc::new(AudioMeterController::new());
 
     tauri::Builder::default()
         .manage(clipboard_state.clone())
         .manage(stats_state)
+        .manage(audio_meter.clone())
         .setup(move |app| {
             let main_window = app.get_webview_window("main").unwrap();
             let hit_state = configure_island_window(&main_window);
             app.manage(hit_state.clone());
 
-            // 1. Hook nativo de mouse para click pass-through + hover sem polling
             spawn_mouse_hit_tester(app.handle().clone(), hit_state);
-
-            // 2. Listener nativo WM_CLIPBOARDUPDATE (zero polling + filtro de senhas)
             spawn_clipboard_listener(app.handle().clone(), clipboard_state.clone());
-
-            // 3. Listener nativo GSMTC do Windows para mídia (Spotify / navegadores)
             spawn_gsmtc_listener(app.handle().clone());
+            spawn_audio_meter(app.handle().clone(), audio_meter.clone());
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             set_click_through,
             set_island_mode,
+            set_audio_meter_active,
             set_island_top_offset,
             check_fullscreen,
             get_clipboard_history,

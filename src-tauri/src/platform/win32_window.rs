@@ -19,11 +19,9 @@ pub const MODE_COLLAPSED: u8 = 0;
 pub const MODE_EXPANDED: u8 = 1;
 pub const MODE_SETTINGS: u8 = 2;
 
-/// Estado compartilhado entre o hook WH_MOUSE_LL e a thread do Tauri
 pub struct IslandHitState {
     pub hwnd_raw: isize,
     pub scale_factor: f64,
-    /// 0 = collapsed, 1 = expanded, 2 = settings
     pub mode: AtomicU8,
     pub is_hovered: AtomicBool,
 }
@@ -38,7 +36,6 @@ static HOOK_CTX: OnceLock<HookContext> = OnceLock::new();
 pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
     let scale_factor = window.scale_factor().unwrap_or(1.0);
 
-    // 1. Centraliza no topo do monitor principal
     if let Ok(Some(monitor)) = window.primary_monitor() {
         let monitor_size = monitor.size();
         let monitor_pos = monitor.position();
@@ -49,7 +46,6 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
         }
     }
 
-    // 2. Injeta WS_EX_NOACTIVATE e WS_EX_TOOLWINDOW (não rouba foco nem aparece no Alt+Tab)
     let mut hwnd_raw: isize = 0;
     if let Ok(raw_hwnd) = window.hwnd() {
         hwnd_raw = raw_hwnd.0 as isize;
@@ -59,20 +55,9 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
             let new_style =
                 ex_style | WS_EX_NOACTIVATE.0 as isize | WS_EX_TOOLWINDOW.0 as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
-
-            #[cfg(debug_assertions)]
-            {
-                let mut r = RECT::default();
-                let _ = GetWindowRect(hwnd, &mut r);
-                eprintln!(
-                    "[Island] HWND={hwnd_raw} scale={scale_factor} rect=({}, {}, {}, {})",
-                    r.left, r.top, r.right, r.bottom
-                );
-            }
         }
     }
 
-    // 3. Inicia com click pass-through ativo nas áreas transparentes
     let _ = window.set_ignore_cursor_events(true);
 
     Arc::new(IslandHitState {
@@ -83,7 +68,6 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
     })
 }
 
-/// Retorna true apenas para tela cheia exclusiva (jogos D3D) ou modo apresentação.
 pub fn is_fullscreen_app_active() -> bool {
     unsafe {
         match SHQueryUserNotificationState() {
@@ -96,9 +80,6 @@ pub fn is_fullscreen_app_active() -> bool {
     }
 }
 
-/// Hook WH_MOUSE_LL não-bloqueante:
-/// - Callback faz apenas cálculo geométrico com GetWindowRect (< 2µs) e envia bool no canal.
-/// - Worker despacha set_ignore_cursor_events na main thread (run_on_main_thread) e emite evento.
 pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
     let (tx, rx) = mpsc::channel::<bool>();
 
@@ -145,9 +126,6 @@ pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
             let hmod: HINSTANCE = GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into();
             match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
                 Ok(hook) => {
-                    #[cfg(debug_assertions)]
-                    eprintln!("[Island] WH_MOUSE_LL registrado com sucesso");
-
                     let mut msg = MSG::default();
                     while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
                         DispatchMessageW(&msg);
@@ -180,11 +158,10 @@ unsafe extern "system" fn mouse_ll_proc(
 
                 let mode = ctx.hit.mode.load(Ordering::Relaxed);
 
-                // Retângulo ativo proporcional ao estado atual da pílula
                 let (half_w, height) = match mode {
-                    MODE_SETTINGS => ((226.0 * s) as i32, (374.0 * s) as i32),
-                    MODE_EXPANDED => ((226.0 * s) as i32, (206.0 * s) as i32),
-                    _ => ((98.0 * s) as i32, (52.0 * s) as i32),
+                    MODE_SETTINGS => ((226.0 * s) as i32, (392.0 * s) as i32),
+                    MODE_EXPANDED => ((226.0 * s) as i32, (220.0 * s) as i32),
+                    _ => ((100.0 * s) as i32, (52.0 * s) as i32),
                 };
 
                 let inside = mouse.pt.x >= (center_x - half_w)
