@@ -4,14 +4,14 @@ use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-    SetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, GWL_EXSTYLE, HHOOK, MSG,
+    SetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, GWL_EXSTYLE, MSG,
     MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_MOUSEMOVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -143,7 +143,7 @@ pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
         .spawn(move || unsafe {
             let _ = HOOK_CTX.set(HookContext { hit, tx });
 
-            let hmod = GetModuleHandleW(PCWSTR::null()).ok().map(Into::into);
+            let hmod: HINSTANCE = GetModuleHandleW(PCWSTR::null()).unwrap_or_default().into();
             match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
                 Ok(hook) => {
                     #[cfg(debug_assertions)]
