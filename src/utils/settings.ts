@@ -6,6 +6,7 @@ export const DEFAULT_SETTINGS: IslandSettings = {
   theme: "system",
   enabledTabs: {
     media: true,
+    cbshub: true,
     clipboard: true,
     timer: true,
     system: true,

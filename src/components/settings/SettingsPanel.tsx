@@ -16,6 +16,7 @@ interface SettingsPanelProps {
 
 const TAB_ITEMS: { id: IslandTab; label: string }[] = [
   { id: "media", label: "Mídia" },
+  { id: "cbshub", label: "cbsHUB" },
   { id: "clipboard", label: "Clipboard" },
   { id: "timer", label: "Timer" },
   { id: "system", label: "Sistema" },
@@ -95,7 +96,7 @@ export function SettingsPanel({
   const subText = isDark ? "text-white/50" : "text-black/50";
 
   return (
-    <div className="w-full h-full flex flex-col gap-2.5">
+    <div className="w-full h-full flex flex-col gap-2">
       {/* Navegação estilo iOS Settings */}
       <div className="relative flex items-center justify-between h-6">
         <button
@@ -108,7 +109,7 @@ export function SettingsPanel({
         <span className="absolute left-1/2 -translate-x-1/2 text-[13px] font-semibold tracking-[-0.02em]">
           Ajustes
         </span>
-        <span className={`text-[10.5px] font-medium ${subText}`}>v0.3</span>
+        <span className={`text-[10.5px] font-medium ${subText}`}>v0.4</span>
       </div>
 
       {/* Grupo 1: Aparência (Segmented Control + Switch pílula) */}
@@ -147,7 +148,7 @@ export function SettingsPanel({
           })}
         </div>
 
-        <div className={`flex items-center justify-between mt-2.5 pt-2.5 border-t ${divider}`}>
+        <div className={`flex items-center justify-between mt-2 pt-2 border-t ${divider}`}>
           <span className="text-[12px] font-medium tracking-[-0.01em]">
             Barrinhas sincronizadas com áudio
           </span>
@@ -161,9 +162,9 @@ export function SettingsPanel({
         </div>
       </div>
 
-      {/* Grupo 2: Módulos em lista agrupada com chaves estilo pílula (2x2 compacto) */}
+      {/* Grupo 2: Módulos em lista agrupada com chaves estilo pílula */}
       <div className={`rounded-[16px] px-3 py-2 ${groupBg}`}>
-        <div className="grid grid-cols-2 gap-x-5 gap-y-2">
+        <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
           {TAB_ITEMS.map((tab) => (
             <div
               key={tab.id}
@@ -183,9 +184,9 @@ export function SettingsPanel({
       </div>
 
       {/* Grupo 3: Posição (slider branco Apple) + Limpar Clipboard */}
-      <div className={`rounded-[16px] px-3 py-2.5 flex flex-col gap-2.5 ${groupBg}`}>
+      <div className={`rounded-[16px] px-3 py-2 flex flex-col gap-2 ${groupBg}`}>
         <div>
-          <div className="flex items-center justify-between text-[12px] mb-1.5">
+          <div className="flex items-center justify-between text-[12px] mb-1">
             <span className="font-medium tracking-[-0.01em]">
               Distância do topo
             </span>
@@ -208,7 +209,7 @@ export function SettingsPanel({
           />
         </div>
 
-        <div className={`flex items-center justify-between pt-2 border-t ${divider}`}>
+        <div className={`flex items-center justify-between pt-1.5 border-t ${divider}`}>
           <span className={`text-[11.5px] ${subText}`}>
             Clipboard (não fixados)
           </span>
