@@ -1,3 +1,4 @@
+use base64::Engine;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -9,20 +10,32 @@ use windows::Win32::System::DataExchange::{
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
     HWND_MESSAGE, MSG, WM_CLIPBOARDUPDATE, WNDCLASSW,
 };
 
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 const MAX_ITEMS: usize = 20;
+const MAX_IMAGE_ITEMS: usize = 4;
+const MAX_IMAGE_DIB_BYTES: usize = 16 * 1024 * 1024; // 16 MB (comporta prints 1080p ~8.3 MB)
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ClipboardItem {
     pub id: u64,
+    /// "text" | "image"
+    pub kind: String,
     pub content: String,
+    pub image_data_url: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
     pub pinned: bool,
+    #[serde(skip_serializing)]
+    pub dib_bytes: Option<Vec<u8>>,
 }
 
 pub struct ClipboardState {
@@ -126,6 +139,31 @@ pub fn write_text_to_clipboard(text: &str) -> Result<(), String> {
     }
 }
 
+pub fn write_dib_to_clipboard(dib: &[u8]) -> Result<(), String> {
+    if dib.is_empty() {
+        return Err("Imagem vazia".into());
+    }
+    unsafe {
+        OpenClipboard(HWND::default()).map_err(|e| e.to_string())?;
+        let _ = EmptyClipboard();
+
+        let hglobal = GlobalAlloc(GMEM_MOVEABLE, dib.len()).map_err(|e| {
+            let _ = CloseClipboard();
+            e.to_string()
+        })?;
+
+        let ptr = GlobalLock(hglobal) as *mut u8;
+        if !ptr.is_null() {
+            std::ptr::copy_nonoverlapping(dib.as_ptr(), ptr, dib.len());
+            let _ = GlobalUnlock(hglobal);
+            let _ = SetClipboardData(CF_DIB, HANDLE(hglobal.0));
+        }
+
+        let _ = CloseClipboard();
+        Ok(())
+    }
+}
+
 unsafe extern "system" fn clipboard_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -137,6 +175,16 @@ unsafe extern "system" fn clipboard_wnd_proc(
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+enum CapturedClipboard {
+    Text(String),
+    Image {
+        dib: Vec<u8>,
+        data_url: String,
+        width: u32,
+        height: u32,
+    },
 }
 
 unsafe fn handle_clipboard_update() {
@@ -153,32 +201,91 @@ unsafe fn handle_clipboard_update() {
         return;
     }
 
-    let text = read_clipboard_text(ctx.fmt_can_include_history);
+    let captured = if !is_history_allowed(ctx.fmt_can_include_history) {
+        None
+    } else if let Some(text) = read_clipboard_text() {
+        if text.trim().is_empty() {
+            None
+        } else {
+            Some(CapturedClipboard::Text(text))
+        }
+    } else {
+        read_clipboard_image()
+    };
+
     let _ = CloseClipboard();
 
-    let Some(content) = text else {
+    let Some(captured) = captured else {
         return;
     };
-    if content.trim().is_empty() {
-        return;
-    }
 
     let mut items = ctx.state.items.lock().unwrap();
 
-    // Ignora duplicados consecutivos
-    if items.front().is_some_and(|last| last.content == content) {
-        return;
+    match captured {
+        CapturedClipboard::Text(content) => {
+            if items
+                .front()
+                .is_some_and(|last| last.kind == "text" && last.content == content)
+            {
+                return;
+            }
+
+            let mut id_guard = ctx.state.next_id.lock().unwrap();
+            let id = *id_guard;
+            *id_guard += 1;
+
+            items.push_front(ClipboardItem {
+                id,
+                kind: "text".into(),
+                content,
+                image_data_url: None,
+                width: None,
+                height: None,
+                pinned: false,
+                dib_bytes: None,
+            });
+        }
+        CapturedClipboard::Image {
+            dib,
+            data_url,
+            width,
+            height,
+        } => {
+            if items
+                .front()
+                .is_some_and(|last| last.kind == "image" && last.dib_bytes.as_deref() == Some(dib.as_slice()))
+            {
+                return;
+            }
+
+            let mut id_guard = ctx.state.next_id.lock().unwrap();
+            let id = *id_guard;
+            *id_guard += 1;
+
+            items.push_front(ClipboardItem {
+                id,
+                kind: "image".into(),
+                content: format!("Imagem {width}×{height}"),
+                image_data_url: Some(data_url),
+                width: Some(width),
+                height: Some(height),
+                pinned: false,
+                dib_bytes: Some(dib),
+            });
+
+            // Mantém no máximo MAX_IMAGE_ITEMS imagens em RAM para consumo mínimo
+            while items.iter().filter(|i| i.kind == "image").count() > MAX_IMAGE_ITEMS {
+                if let Some(pos) = items
+                    .iter()
+                    .rposition(|i| i.kind == "image" && !i.pinned)
+                {
+                    items.remove(pos);
+                } else {
+                    break;
+                }
+            }
+        }
     }
-
-    let mut id_guard = ctx.state.next_id.lock().unwrap();
-    let id = *id_guard;
-    *id_guard += 1;
-
-    items.push_front(ClipboardItem {
-        id,
-        content,
-        pinned: false,
-    });
 
     while items.len() > MAX_ITEMS {
         if let Some(pos) = items.iter().rposition(|i| !i.pinned) {
@@ -194,7 +301,7 @@ unsafe fn handle_clipboard_update() {
     let _ = ctx.app.emit("clipboard-updated", snapshot);
 }
 
-unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
+unsafe fn is_history_allowed(fmt_can_include: u32) -> bool {
     if fmt_can_include != 0 && IsClipboardFormatAvailable(fmt_can_include).is_ok() {
         if let Ok(handle) = GetClipboardData(fmt_can_include) {
             let hglobal = HGLOBAL(handle.0);
@@ -203,12 +310,15 @@ unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
                 let allowed = *ptr != 0;
                 let _ = GlobalUnlock(hglobal);
                 if !allowed {
-                    return None;
+                    return false;
                 }
             }
         }
     }
+    true
+}
 
+unsafe fn read_clipboard_text() -> Option<String> {
     if IsClipboardFormatAvailable(CF_UNICODETEXT).is_err() {
         return None;
     }
@@ -228,4 +338,72 @@ unsafe fn read_clipboard_text(fmt_can_include: u32) -> Option<String> {
     let result = String::from_utf16_lossy(slice);
     let _ = GlobalUnlock(hglobal);
     Some(result)
+}
+
+unsafe fn read_clipboard_image() -> Option<CapturedClipboard> {
+    if IsClipboardFormatAvailable(CF_DIB).is_err() {
+        return None;
+    }
+
+    let handle = GetClipboardData(CF_DIB).ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let byte_len = GlobalSize(hglobal);
+    if byte_len < 40 || byte_len > MAX_IMAGE_DIB_BYTES {
+        return None;
+    }
+
+    let ptr = GlobalLock(hglobal) as *const u8;
+    if ptr.is_null() {
+        return None;
+    }
+    let dib = std::slice::from_raw_parts(ptr, byte_len).to_vec();
+    let _ = GlobalUnlock(hglobal);
+
+    let header_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]);
+    if header_size < 40 || (header_size as usize) > dib.len() {
+        return None;
+    }
+
+    let width = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]).unsigned_abs();
+    let height = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]).unsigned_abs();
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let bit_count = u16::from_le_bytes([dib[14], dib[15]]);
+    let compression = u32::from_le_bytes([dib[16], dib[17], dib[18], dib[19]]);
+    let clr_used = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]);
+
+    let color_table_bytes: u32 = if clr_used > 0 {
+        clr_used.saturating_mul(4)
+    } else if bit_count <= 8 {
+        (1u32 << bit_count).saturating_mul(4)
+    } else if compression == 3 && header_size == 40 {
+        // BI_BITFIELDS adiciona 3 máscaras DWORD logo após o BITMAPINFOHEADER de 40 bytes
+        12
+    } else {
+        0
+    };
+
+    let bf_off_bits = 14u32
+        .saturating_add(header_size)
+        .saturating_add(color_table_bytes);
+    let bf_size = 14u32.saturating_add(dib.len() as u32);
+
+    let mut bmp = Vec::with_capacity(14 + dib.len());
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&bf_size.to_le_bytes());
+    bmp.extend_from_slice(&[0u8; 4]);
+    bmp.extend_from_slice(&bf_off_bits.to_le_bytes());
+    bmp.extend_from_slice(&dib);
+
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bmp);
+    let data_url = format!("data:image/bmp;base64,{b64}");
+
+    Some(CapturedClipboard::Image {
+        dib,
+        data_url,
+        width,
+        height,
+    })
 }

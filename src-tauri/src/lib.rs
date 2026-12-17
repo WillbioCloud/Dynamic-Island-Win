@@ -3,7 +3,8 @@ mod platform;
 use platform::audio_meter::{spawn_audio_meter, AudioMeterController};
 use platform::cbshub_bridge::{spawn_cbshub_bridge, CbsHubBridgeState, CbsHubState};
 use platform::clipboard_listener::{
-    spawn_clipboard_listener, write_text_to_clipboard, ClipboardItem, ClipboardState,
+    spawn_clipboard_listener, write_dib_to_clipboard, write_text_to_clipboard, ClipboardItem,
+    ClipboardState,
 };
 use platform::media_gsmtc::{
     fetch_current_media, seek_media_position, send_media_command, spawn_gsmtc_listener, MediaInfo,
@@ -65,15 +66,23 @@ fn get_clipboard_history(state: State<'_, Arc<ClipboardState>>) -> Vec<Clipboard
 
 #[tauri::command]
 fn copy_clipboard_item(state: State<'_, Arc<ClipboardState>>, id: u64) -> Result<(), String> {
-    let content = {
+    let target = {
         let items = state.items.lock().unwrap();
         items
             .iter()
             .find(|i| i.id == id)
-            .map(|i| i.content.clone())
+            .cloned()
             .ok_or_else(|| "Item não encontrado".to_string())?
     };
-    write_text_to_clipboard(&content)
+
+    if target.kind == "image" {
+        if let Some(ref dib) = target.dib_bytes {
+            return write_dib_to_clipboard(dib);
+        }
+        return Err("Dados da imagem indisponíveis".into());
+    }
+
+    write_text_to_clipboard(&target.content)
 }
 
 #[tauri::command]
