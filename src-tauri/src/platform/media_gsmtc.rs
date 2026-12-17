@@ -1,12 +1,14 @@
 use base64::Engine;
 use serde::Serialize;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
-use windows::Storage::Streams::{Buffer, InputStreamOptions};
+use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaInfo {
@@ -18,22 +20,60 @@ pub struct MediaInfo {
     pub thumbnail_base64: Option<String>,
 }
 
+fn ensure_mta() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+}
+
+fn find_active_session(
+    manager: &GlobalSystemMediaTransportControlsSessionManager,
+) -> Option<GlobalSystemMediaTransportControlsSession> {
+    if let Ok(sess) = manager.GetCurrentSession() {
+        return Some(sess);
+    }
+    if let Ok(sessions) = manager.GetSessions() {
+        let count = sessions.Size().unwrap_or(0);
+        for i in 0..count {
+            if let Ok(s) = sessions.GetAt(i) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
 pub fn fetch_current_media() -> Option<MediaInfo> {
-    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-        .ok()?
-        .get()
-        .ok()?;
-    let session = manager.GetCurrentSession().ok()?;
-    extract_session_info(&session)
+    ensure_mta();
+    let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+        .and_then(|op| op.get())
+    {
+        Ok(m) => m,
+        Err(e) => {
+            #[cfg(debug_assertions)]
+            eprintln!("[GSMTC] Falha ao obter SessionManager: {e}");
+            return None;
+        }
+    };
+
+    let session = find_active_session(&manager)?;
+    let info = extract_session_info(&session);
+    #[cfg(debug_assertions)]
+    if let Some(ref m) = info {
+        eprintln!("[GSMTC] Mídia atual: '{}' - '{}' (playing={})", m.title, m.artist, m.is_playing);
+    }
+    info
 }
 
 pub fn send_media_command(action: &str) -> Result<(), String> {
+    ensure_mta();
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
         .map_err(|e| e.to_string())?
         .get()
         .map_err(|e| e.to_string())?;
 
-    let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
+    let session = find_active_session(&manager)
+        .ok_or_else(|| "Nenhuma sessão de mídia ativa".to_string())?;
 
     match action {
         "play_pause" => {
@@ -51,41 +91,59 @@ pub fn send_media_command(action: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Registra listener nativo do GSMTC (zero polling) e emite "media-updated" ao mudar faixa/estado
+/// Registra listener nativo do GSMTC em thread MTA (zero polling).
+/// Mantém o `session` ativo dentro de `active_session` para que o WinRT não descarte os handlers.
 pub fn spawn_gsmtc_listener(app: AppHandle) {
     std::thread::Builder::new()
         .name("winrt-gsmtc-listener".into())
         .spawn(move || {
-            let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-                return;
-            };
-            let Ok(manager) = op.get() else {
-                return;
+            ensure_mta();
+
+            let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                .and_then(|op| op.get())
+            {
+                Ok(m) => m,
+                Err(e) => {
+                    eprintln!("[GSMTC] ERRO ao iniciar SessionManager: {e}");
+                    return;
+                }
             };
 
+            #[cfg(debug_assertions)]
+            eprintln!("[GSMTC] Listener iniciado com sucesso");
+
+            let active_session: Arc<Mutex<Option<GlobalSystemMediaTransportControlsSession>>> =
+                Arc::new(Mutex::new(None));
+
             let app_for_session = app.clone();
+            let active_for_cb = active_session.clone();
             let _ = manager.CurrentSessionChanged(&TypedEventHandler::new(
                 move |mgr: &Option<GlobalSystemMediaTransportControlsSessionManager>, _| {
                     if let Some(m) = mgr {
-                        let info = m
-                            .GetCurrentSession()
-                            .ok()
-                            .and_then(|s| {
-                                attach_session_handlers(&s, app_for_session.clone());
-                                extract_session_info(&s)
-                            });
+                        let new_sess = find_active_session(m);
+                        let info = new_sess.as_ref().and_then(|s| {
+                            attach_session_handlers(s, app_for_session.clone());
+                            extract_session_info(s)
+                        });
+                        *active_for_cb.lock().unwrap() = new_sess;
                         let _ = app_for_session.emit("media-updated", info);
                     }
                     Ok(())
                 },
             ));
 
-            if let Ok(session) = manager.GetCurrentSession() {
+            if let Some(session) = find_active_session(&manager) {
                 attach_session_handlers(&session, app.clone());
-                let _ = app.emit("media-updated", extract_session_info(&session));
+                let info = extract_session_info(&session);
+                #[cfg(debug_assertions)]
+                if let Some(ref m) = info {
+                    eprintln!("[GSMTC] Sessão inicial detectada: '{}' - '{}'", m.title, m.artist);
+                }
+                *active_session.lock().unwrap() = Some(session);
+                let _ = app.emit("media-updated", info);
             }
 
-            // Mantém o objeto COM/WinRT vivo sem consumir CPU
+            // Mantém o manager e o active_session vivos sem gastar CPU
             loop {
                 std::thread::park();
             }
@@ -155,7 +213,7 @@ fn extract_session_info(
             .get()
             .ok()?;
 
-        let reader = windows::Storage::Streams::DataReader::FromBuffer(&read_buf).ok()?;
+        let reader = DataReader::FromBuffer(&read_buf).ok()?;
         let mut bytes = vec![0u8; read_buf.Length().ok()? as usize];
         reader.ReadBytes(&mut bytes).ok()?;
         Some(base64::engine::general_purpose::STANDARD.encode(bytes))
