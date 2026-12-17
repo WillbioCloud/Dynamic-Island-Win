@@ -61,13 +61,6 @@ export function DynamicIsland() {
       .catch(() => {});
   }, []);
 
-  // Sincroniza estado expandido com o hit-test nativo do Rust (WH_MOUSE_LL)
-  useEffect(() => {
-    invoke("set_island_expanded", { expanded: mode === "expanded" }).catch(
-      () => {}
-    );
-  }, [mode]);
-
   useEffect(() => {
     // Carrega snapshot inicial
     invoke<MediaInfo | null>("get_current_media")
@@ -75,7 +68,7 @@ export function DynamicIsland() {
       .catch(() => {});
     refreshClipboard();
 
-    // Escuta eventos nativos push do Rust (zero polling)
+    // Fonte única de verdade para expansão: evento nativo "island-hover" do hook WH_MOUSE_LL
     const unlistenHover = listen<boolean>("island-hover", (event) => {
       setMode(event.payload ? "expanded" : "collapsed");
     });
@@ -119,8 +112,6 @@ export function DynamicIsland() {
           transition={SPRING_TRANSITION}
           onAnimationStart={() => setIsAnimating(true)}
           onAnimationComplete={() => setIsAnimating(false)}
-          onMouseEnter={() => setMode("expanded")}
-          onMouseLeave={() => setMode("collapsed")}
           style={{
             willChange: isAnimating ? "clip-path, transform" : "auto",
           }}
