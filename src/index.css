@@ -24,3 +24,26 @@ body,
   background: rgba(128, 128, 128, 0.35);
   border-radius: 9999px;
 }
+
+/* Barrinhas de áudio GPU-only (anima exclusivamente transform: scaleY, 0% reflow) */
+@keyframes island-bar-1 {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(0.95); }
+}
+@keyframes island-bar-2 {
+  0%, 100% { transform: scaleY(0.85); }
+  45% { transform: scaleY(0.25); }
+}
+@keyframes island-bar-3 {
+  0%, 100% { transform: scaleY(0.4); }
+  55% { transform: scaleY(1); }
+}
+@keyframes island-bar-4 {
+  0%, 100% { transform: scaleY(0.7); }
+  40% { transform: scaleY(0.22); }
+}
+
+.audio-bar-1 { animation: island-bar-1 0.78s ease-in-out infinite; }
+.audio-bar-2 { animation: island-bar-2 0.64s ease-in-out infinite; }
+.audio-bar-3 { animation: island-bar-3 0.88s ease-in-out infinite; }
+.audio-bar-4 { animation: island-bar-4 0.71s ease-in-out infinite; }

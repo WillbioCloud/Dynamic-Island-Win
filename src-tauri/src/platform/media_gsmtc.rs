@@ -10,6 +10,8 @@ use windows::Media::Control::{
 use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
+const TICKS_PER_SECOND: f64 = 10_000_000.0;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaInfo {
     pub title: String,
@@ -18,6 +20,8 @@ pub struct MediaInfo {
     pub is_playing: bool,
     pub app_id: String,
     pub thumbnail_base64: Option<String>,
+    pub position_secs: f64,
+    pub duration_secs: f64,
 }
 
 fn ensure_mta() {
@@ -60,7 +64,10 @@ pub fn fetch_current_media() -> Option<MediaInfo> {
     let info = extract_session_info(&session);
     #[cfg(debug_assertions)]
     if let Some(ref m) = info {
-        eprintln!("[GSMTC] Mídia atual: '{}' - '{}' (playing={})", m.title, m.artist, m.is_playing);
+        eprintln!(
+            "[GSMTC] Mídia atual: '{}' - '{}' (playing={}, {:.0}s/{:.0}s)",
+            m.title, m.artist, m.is_playing, m.position_secs, m.duration_secs
+        );
     }
     info
 }
@@ -91,8 +98,32 @@ pub fn send_media_command(action: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn seek_media_position(position_secs: f64) -> Result<(), String> {
+    ensure_mta();
+    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+        .map_err(|e| e.to_string())?
+        .get()
+        .map_err(|e| e.to_string())?;
+
+    let session = find_active_session(&manager)
+        .ok_or_else(|| "Nenhuma sessão de mídia ativa".to_string())?;
+
+    let start_ticks = session
+        .GetTimelineProperties()
+        .ok()
+        .and_then(|t| t.StartTime().ok())
+        .map(|ts| ts.Duration)
+        .unwrap_or(0);
+
+    let target_ticks = start_ticks + (position_secs.max(0.0) * TICKS_PER_SECOND) as i64;
+    let _ = session
+        .TryChangePlaybackPositionAsync(target_ticks)
+        .and_then(|op| op.get());
+
+    Ok(())
+}
+
 /// Registra listener nativo do GSMTC em thread MTA (zero polling).
-/// Mantém o `session` ativo dentro de `active_session` para que o WinRT não descarte os handlers.
 pub fn spawn_gsmtc_listener(app: AppHandle) {
     std::thread::Builder::new()
         .name("winrt-gsmtc-listener".into())
@@ -137,13 +168,15 @@ pub fn spawn_gsmtc_listener(app: AppHandle) {
                 let info = extract_session_info(&session);
                 #[cfg(debug_assertions)]
                 if let Some(ref m) = info {
-                    eprintln!("[GSMTC] Sessão inicial detectada: '{}' - '{}'", m.title, m.artist);
+                    eprintln!(
+                        "[GSMTC] Sessão inicial detectada: '{}' - '{}'",
+                        m.title, m.artist
+                    );
                 }
                 *active_session.lock().unwrap() = Some(session);
                 let _ = app.emit("media-updated", info);
             }
 
-            // Mantém o manager e o active_session vivos sem gastar CPU
             loop {
                 std::thread::park();
             }
@@ -165,11 +198,21 @@ fn attach_session_handlers(
         },
     ));
 
-    let app_play = app;
+    let app_play = app.clone();
     let _ = session.PlaybackInfoChanged(&TypedEventHandler::new(
         move |s: &Option<GlobalSystemMediaTransportControlsSession>, _| {
             if let Some(sess) = s {
                 let _ = app_play.emit("media-updated", extract_session_info(sess));
+            }
+            Ok(())
+        },
+    ));
+
+    let app_timeline = app;
+    let _ = session.TimelinePropertiesChanged(&TypedEventHandler::new(
+        move |s: &Option<GlobalSystemMediaTransportControlsSession>, _| {
+            if let Some(sess) = s {
+                let _ = app_timeline.emit("media-updated", extract_session_info(sess));
             }
             Ok(())
         },
@@ -200,6 +243,19 @@ fn extract_session_info(
         Ok(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
     );
 
+    let (position_secs, duration_secs) = session
+        .GetTimelineProperties()
+        .ok()
+        .map(|tl| {
+            let start = tl.StartTime().map(|t| t.Duration).unwrap_or(0);
+            let end = tl.EndTime().map(|t| t.Duration).unwrap_or(0);
+            let pos = tl.Position().map(|t| t.Duration).unwrap_or(0);
+            let dur = ((end - start).max(0) as f64) / TICKS_PER_SECOND;
+            let cur = ((pos - start).max(0) as f64) / TICKS_PER_SECOND;
+            (cur.min(dur), dur)
+        })
+        .unwrap_or((0.0, 0.0));
+
     let thumbnail_base64 = props.Thumbnail().ok().and_then(|thumb_ref| {
         let stream = thumb_ref.OpenReadAsync().ok()?.get().ok()?;
         let size = stream.Size().ok()? as u32;
@@ -226,5 +282,7 @@ fn extract_session_info(
         is_playing,
         app_id,
         thumbnail_base64,
+        position_secs,
+        duration_secs,
     })
 }

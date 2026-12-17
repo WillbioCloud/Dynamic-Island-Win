@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LazyMotion, domAnimation, m, type Transition } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Moon, Sun, Monitor } from "lucide-react";
+import { Moon, Sun, Monitor, Settings } from "lucide-react";
 import { useSystemTheme } from "../../hooks/useSystemTheme";
+import { loadSettings, saveSettings } from "../../utils/settings";
+import { AudioBars } from "./AudioBars";
 import { MediaWidget } from "../widgets/MediaWidget";
 import { ClipboardWidget } from "../widgets/ClipboardWidget";
 import { TimerWidget } from "../widgets/TimerWidget";
 import { SystemWidget } from "../widgets/SystemWidget";
 import type {
   ClipboardItem,
+  IslandSettings,
   IslandTab,
   MediaInfo,
-  ThemePreference,
 } from "../../types/island";
 
 type IslandMode = "collapsed" | "expanded";
@@ -25,18 +27,18 @@ const SPRING_TRANSITION: Transition = {
 };
 
 // Container fixo: 440x188px (GPU-only via clip-path, sem animar width/height/border-radius)
-// Recolhido: pílula centralizada de 172x36px -> inset(0px 134px 152px 134px round 18px)
+// Recolhido: pílula centralizada de 184x36px -> inset(0px 128px 152px 128px round 18px)
 // Expandido: painel completo de 440x188px   -> inset(0px 0px 0px 0px round 28px)
 const CLIP_VARIANTS = {
   collapsed: {
-    clipPath: "inset(0px 134px 152px 134px round 18px)",
+    clipPath: "inset(0px 128px 152px 128px round 18px)",
   },
   expanded: {
     clipPath: "inset(0px 0px 0px 0px round 28px)",
   },
 };
 
-const TABS: { id: IslandTab; label: string }[] = [
+const ALL_TABS: { id: IslandTab; label: string }[] = [
   { id: "media", label: "Mídia" },
   { id: "clipboard", label: "Clipboard" },
   { id: "timer", label: "Timer" },
@@ -45,15 +47,34 @@ const TABS: { id: IslandTab; label: string }[] = [
 
 export function DynamicIsland() {
   const [mode, setMode] = useState<IslandMode>("collapsed");
+  const [settings, setSettings] = useState<IslandSettings>(() => loadSettings());
   const [activeTab, setActiveTab] = useState<IslandTab>("media");
-  const [themePref, setThemePref] = useState<ThemePreference>("system");
   const [isAnimating, setIsAnimating] = useState(false);
 
   const [media, setMedia] = useState<MediaInfo | null>(null);
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
 
-  const resolvedTheme = useSystemTheme(themePref);
+  const resolvedTheme = useSystemTheme(settings.theme);
   const isDark = resolvedTheme === "dark";
+
+  const visibleTabs = useMemo(
+    () => ALL_TABS.filter((t) => settings.enabledTabs[t.id]),
+    [settings.enabledTabs]
+  );
+
+  // Garante que activeTab sempre aponte para uma aba habilitada
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !settings.enabledTabs[activeTab]) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, settings.enabledTabs, activeTab]);
+
+  // Aplica offset vertical salvo ao iniciar
+  useEffect(() => {
+    invoke("set_island_top_offset", { offsetY: settings.topOffset }).catch(
+      () => {}
+    );
+  }, [settings.topOffset]);
 
   const refreshClipboard = useCallback(() => {
     invoke<ClipboardItem[]>("get_clipboard_history")
@@ -62,13 +83,11 @@ export function DynamicIsland() {
   }, []);
 
   useEffect(() => {
-    // Carrega snapshot inicial
     invoke<MediaInfo | null>("get_current_media")
       .then(setMedia)
       .catch(() => {});
     refreshClipboard();
 
-    // Fonte única de verdade para expansão: evento nativo "island-hover" do hook WH_MOUSE_LL
     const unlistenHover = listen<boolean>("island-hover", (event) => {
       setMode(event.payload ? "expanded" : "collapsed");
     });
@@ -84,20 +103,39 @@ export function DynamicIsland() {
       setMedia(event.payload);
     });
 
+    const unlistenSettings = listen<IslandSettings>(
+      "settings-updated",
+      (event) => {
+        setSettings(event.payload);
+        saveSettings(event.payload);
+      }
+    );
+
     return () => {
       unlistenHover.then((fn) => fn());
       unlistenClip.then((fn) => fn());
       unlistenMedia.then((fn) => fn());
+      unlistenSettings.then((fn) => fn());
     };
   }, [refreshClipboard]);
 
   const cycleTheme = () => {
-    setThemePref((prev) =>
-      prev === "system" ? "dark" : prev === "dark" ? "light" : "system"
-    );
+    const nextTheme =
+      settings.theme === "system"
+        ? "dark"
+        : settings.theme === "dark"
+        ? "light"
+        : "system";
+    const updated: IslandSettings = { ...settings, theme: nextTheme };
+    setSettings(updated);
+    saveSettings(updated);
+    invoke("broadcast_settings", { settings: updated }).catch(() => {});
   };
 
-  // Superfície 100% opaca: Preto Apple (#000000) ou Branco sólido (#FFFFFF)
+  const openSettings = () => {
+    invoke("open_settings_window").catch(() => {});
+  };
+
   const surfaceClass = isDark
     ? "bg-black text-white border border-white/12 shadow-[0_12px_36px_rgba(0,0,0,0.65)]"
     : "bg-white text-neutral-950 border border-black/10 shadow-[0_12px_36px_rgba(0,0,0,0.18)]";
@@ -117,29 +155,36 @@ export function DynamicIsland() {
           }}
           className={`pointer-events-auto relative w-[440px] h-[188px] overflow-hidden transition-colors duration-200 ${surfaceClass}`}
         >
-          {/* Estado Recolhido (faixa superior centralizada de 172x36px) */}
+          {/* Estado Recolhido — Essência Apple: mini capa na esquerda + waveform na direita */}
           <m.div
             animate={{
               opacity: mode === "collapsed" ? 1 : 0,
               scale: mode === "collapsed" ? 1 : 0.92,
             }}
             transition={{ duration: 0.14 }}
-            className="absolute top-0 left-[134px] w-[172px] h-[36px] flex items-center justify-between px-3.5"
+            className="absolute top-0 left-[128px] w-[184px] h-[36px] flex items-center justify-between gap-2 px-3"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <span
-                className={`h-2 w-2 rounded-full shrink-0 ${
-                  media?.is_playing ? "bg-emerald-500" : "bg-neutral-500"
-                }`}
-              />
+              {media?.thumbnail_base64 ? (
+                <img
+                  src={`data:image/png;base64,${media.thumbnail_base64}`}
+                  alt=""
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    media?.is_playing ? "bg-emerald-500" : "bg-neutral-500"
+                  }`}
+                />
+              )}
               <span className="text-[11px] font-medium tracking-tight truncate">
                 {media?.title ? media.title : "Dynamic Island"}
               </span>
             </div>
-            {media?.is_playing && (
-              <span className="text-[10px] font-mono opacity-60 shrink-0">
-                ♫
-              </span>
+
+            {settings.showAudioBars && media?.title && (
+              <AudioBars isPlaying={media.is_playing} isDark={isDark} compact />
             )}
           </m.div>
 
@@ -156,10 +201,10 @@ export function DynamicIsland() {
               pointerEvents: mode === "expanded" ? "auto" : "none",
             }}
           >
-            {/* Cabeçalho + Abas + Seletor de Tema */}
+            {/* Cabeçalho + Abas + Tema + Configurações */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
-                {TABS.map((tab) => {
+                {visibleTabs.map((tab) => {
                   const isActive = activeTab === tab.id;
                   return (
                     <button
@@ -181,29 +226,47 @@ export function DynamicIsland() {
                 })}
               </div>
 
-              <button
-                onClick={cycleTheme}
-                className={`p-1.5 rounded-full transition-colors ${
-                  isDark
-                    ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
-                    : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
-                }`}
-                title={`Tema: ${themePref} (clique para alternar)`}
-              >
-                {themePref === "system" ? (
-                  <Monitor className="w-3.5 h-3.5" />
-                ) : themePref === "dark" ? (
-                  <Moon className="w-3.5 h-3.5" />
-                ) : (
-                  <Sun className="w-3.5 h-3.5" />
-                )}
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  onClick={cycleTheme}
+                  className={`p-1.5 rounded-full transition-colors ${
+                    isDark
+                      ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
+                      : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
+                  }`}
+                  title={`Tema: ${settings.theme} (clique para alternar)`}
+                >
+                  {settings.theme === "system" ? (
+                    <Monitor className="w-3.5 h-3.5" />
+                  ) : settings.theme === "dark" ? (
+                    <Moon className="w-3.5 h-3.5" />
+                  ) : (
+                    <Sun className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  onClick={openSettings}
+                  className={`p-1.5 rounded-full transition-colors ${
+                    isDark
+                      ? "text-neutral-400 hover:bg-neutral-900 hover:text-white"
+                      : "text-neutral-500 hover:bg-neutral-100 hover:text-black"
+                  }`}
+                  title="Configurações"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
 
             {/* Corpo do Widget Ativo */}
-            <div className="flex-1 mt-3 min-h-0">
+            <div className="flex-1 mt-2.5 min-h-0">
               {activeTab === "media" && (
-                <MediaWidget media={media} isDark={isDark} />
+                <MediaWidget
+                  media={media}
+                  isDark={isDark}
+                  isExpanded={mode === "expanded"}
+                  showAudioBars={settings.showAudioBars}
+                />
               )}
               {activeTab === "clipboard" && (
                 <ClipboardWidget
