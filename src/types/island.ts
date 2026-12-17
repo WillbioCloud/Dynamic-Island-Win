@@ -14,7 +14,11 @@ export interface MediaInfo {
 
 export interface ClipboardItem {
   id: number;
+  kind: "text" | "image";
   content: string;
+  image_data_url?: string | null;
+  width?: number | null;
+  height?: number | null;
   pinned: boolean;
 }
 
