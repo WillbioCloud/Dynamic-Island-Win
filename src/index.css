@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* A janela externa do Tauri precisa ser transparente para que apenas a pílula apareça flutuando */
+/* Tipografia estilo Apple: prioriza SF Pro caso instalada no Windows, com fallback fiel para Inter */
 html,
 body,
 #root {
@@ -9,11 +9,12 @@ body,
   padding: 0;
   overflow: hidden;
   user-select: none;
-  font-family: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "SF Pro Display", "SF Pro Text", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-feature-settings: "cv05" 1, "ss01" 1;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Scrollbar ultra-discreta para o histórico de clipboard */
 .island-scroll::-webkit-scrollbar {
   width: 4px;
 }
@@ -21,29 +22,25 @@ body,
   background: transparent;
 }
 .island-scroll::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 128, 0.35);
+  background: rgba(128, 128, 128, 0.32);
   border-radius: 9999px;
 }
 
-/* Barrinhas de áudio GPU-only (anima exclusivamente transform: scaleY, 0% reflow) */
-@keyframes island-bar-1 {
-  0%, 100% { transform: scaleY(0.28); }
-  50% { transform: scaleY(0.95); }
+/* Slider limpo estilo Apple macOS Control Center (branco/neutro, sem verde neon) */
+input[type="range"].apple-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  outline: none;
 }
-@keyframes island-bar-2 {
-  0%, 100% { transform: scaleY(0.85); }
-  45% { transform: scaleY(0.25); }
+input[type="range"].apple-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
 }
-@keyframes island-bar-3 {
-  0%, 100% { transform: scaleY(0.4); }
-  55% { transform: scaleY(1); }
-}
-@keyframes island-bar-4 {
-  0%, 100% { transform: scaleY(0.7); }
-  40% { transform: scaleY(0.22); }
-}
-
-.audio-bar-1 { animation: island-bar-1 0.78s ease-in-out infinite; }
-.audio-bar-2 { animation: island-bar-2 0.64s ease-in-out infinite; }
-.audio-bar-3 { animation: island-bar-3 0.88s ease-in-out infinite; }
-.audio-bar-4 { animation: island-bar-4 0.71s ease-in-out infinite; }

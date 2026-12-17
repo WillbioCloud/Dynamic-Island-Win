@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ArrowLeft, Check, Monitor, Moon, Sun, Trash2 } from "lucide-react";
+import { ChevronLeft, Check, Monitor, Moon, Sun, Trash2 } from "lucide-react";
 import type {
   IslandSettings,
   IslandTab,
@@ -20,6 +20,40 @@ const TAB_ITEMS: { id: IslandTab; label: string }[] = [
   { id: "timer", label: "Timer" },
   { id: "system", label: "Sistema" },
 ];
+
+/** Chave estilo pílula autêntica do iOS/macOS (GPU-only translateX) */
+function AppleSwitch({
+  checked,
+  onChange,
+  isDark,
+}: {
+  checked: boolean;
+  onChange: () => void;
+  isDark: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onChange}
+      className={`relative w-[36px] h-[20px] rounded-full transition-colors duration-200 shrink-0 cursor-pointer ${
+        checked
+          ? "bg-[#34C759]"
+          : isDark
+          ? "bg-white/18"
+          : "bg-black/15"
+      }`}
+    >
+      <span
+        className="block w-[16px] h-[16px] rounded-full bg-white shadow-sm transition-transform duration-200"
+        style={{
+          transform: checked ? "translateX(18px)" : "translateX(2px)",
+        }}
+      />
+    </button>
+  );
+}
 
 export function SettingsPanel({
   settings,
@@ -56,33 +90,34 @@ export function SettingsPanel({
     setTimeout(() => setCleared(false), 1400);
   };
 
-  const cardBg = isDark ? "bg-neutral-900/90" : "bg-neutral-100";
-  const subText = isDark ? "text-neutral-400" : "text-neutral-500";
+  const groupBg = isDark ? "bg-[#1C1C1E]" : "bg-[#F2F2F7]";
+  const divider = isDark ? "border-white/8" : "border-black/8";
+  const subText = isDark ? "text-white/50" : "text-black/50";
 
   return (
     <div className="w-full h-full flex flex-col gap-2.5">
-      {/* Cabeçalho integrado */}
-      <div className="flex items-center justify-between">
+      {/* Navegação estilo iOS Settings */}
+      <div className="relative flex items-center justify-between h-6">
         <button
           onClick={onClose}
-          className={`flex items-center gap-1.5 text-xs font-medium px-2 py-1 -ml-2 rounded-full transition-colors ${
-            isDark
-              ? "text-neutral-300 hover:bg-neutral-900 hover:text-white"
-              : "text-neutral-600 hover:bg-neutral-100 hover:text-black"
-          }`}
+          className="flex items-center gap-0.5 text-[12px] font-medium text-[#0A84FF] hover:opacity-80 transition-opacity -ml-1"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ChevronLeft className="w-4 h-4" />
           Voltar
         </button>
-        <span className="text-xs font-semibold tracking-tight">
-          Configurações
+        <span className="absolute left-1/2 -translate-x-1/2 text-[13px] font-semibold tracking-[-0.02em]">
+          Ajustes
         </span>
-        <span className={`text-[10px] font-mono ${subText}`}>v0.2</span>
+        <span className={`text-[10.5px] font-medium ${subText}`}>v0.3</span>
       </div>
 
-      {/* Tema */}
-      <div className={`rounded-2xl p-2.5 ${cardBg}`}>
-        <div className="grid grid-cols-3 gap-1.5">
+      {/* Grupo 1: Aparência (Segmented Control + Switch pílula) */}
+      <div className={`rounded-[16px] p-2.5 ${groupBg}`}>
+        <div
+          className={`grid grid-cols-3 gap-1 p-0.5 rounded-[11px] ${
+            isDark ? "bg-black/45" : "bg-black/6"
+          }`}
+        >
           {(
             [
               { id: "system", label: "Auto", icon: Monitor },
@@ -95,14 +130,14 @@ export function SettingsPanel({
               <button
                 key={id}
                 onClick={() => setTheme(id)}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-[11px] font-medium transition-colors ${
+                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[9px] text-[11.5px] font-medium transition-colors ${
                   active
                     ? isDark
-                      ? "bg-white text-black"
-                      : "bg-black text-white"
+                      ? "bg-[#3A3A3C] text-white shadow-sm"
+                      : "bg-white text-black shadow-sm"
                     : isDark
-                    ? "bg-white/5 hover:bg-white/10 text-neutral-300"
-                    : "bg-black/5 hover:bg-black/10 text-neutral-700"
+                    ? "text-white/60 hover:text-white"
+                    : "text-black/60 hover:text-black"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -112,56 +147,51 @@ export function SettingsPanel({
           })}
         </div>
 
-        <label className="flex items-center justify-between mt-2.5 pt-2 border-t border-current/10 cursor-pointer">
-          <span className="text-[11px] font-medium">
-            Barrinhas de feedback de áudio
+        <div className={`flex items-center justify-between mt-2.5 pt-2.5 border-t ${divider}`}>
+          <span className="text-[12px] font-medium tracking-[-0.01em]">
+            Barrinhas sincronizadas com áudio
           </span>
-          <input
-            type="checkbox"
+          <AppleSwitch
             checked={settings.showAudioBars}
-            onChange={(e) =>
-              onUpdate({ ...settings, showAudioBars: e.target.checked })
+            onChange={() =>
+              onUpdate({ ...settings, showAudioBars: !settings.showAudioBars })
             }
-            className="w-3.5 h-3.5 accent-emerald-500 cursor-pointer"
+            isDark={isDark}
           />
-        </label>
-      </div>
-
-      {/* Módulos Visíveis */}
-      <div className={`rounded-2xl p-2.5 ${cardBg}`}>
-        <p className={`text-[10px] font-semibold uppercase tracking-wider mb-1.5 ${subText}`}>
-          Módulos Visíveis
-        </p>
-        <div className="grid grid-cols-4 gap-1.5">
-          {TAB_ITEMS.map((tab) => {
-            const enabled = settings.enabledTabs[tab.id];
-            return (
-              <button
-                key={tab.id}
-                onClick={() => toggleTab(tab.id)}
-                className={`py-1.5 rounded-xl text-[11px] font-medium transition-colors ${
-                  enabled
-                    ? isDark
-                      ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
-                      : "bg-emerald-500/15 text-emerald-700 border border-emerald-500/30"
-                    : isDark
-                    ? "bg-white/5 text-neutral-500"
-                    : "bg-black/5 text-neutral-400"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
         </div>
       </div>
 
-      {/* Posição + Limpar Clipboard */}
-      <div className={`rounded-2xl p-2.5 flex flex-col gap-2.5 ${cardBg}`}>
+      {/* Grupo 2: Módulos em lista agrupada com chaves estilo pílula (2x2 compacto) */}
+      <div className={`rounded-[16px] px-3 py-2 ${groupBg}`}>
+        <div className="grid grid-cols-2 gap-x-5 gap-y-2">
+          {TAB_ITEMS.map((tab) => (
+            <div
+              key={tab.id}
+              className="flex items-center justify-between py-0.5"
+            >
+              <span className="text-[12px] font-medium tracking-[-0.01em]">
+                {tab.label}
+              </span>
+              <AppleSwitch
+                checked={settings.enabledTabs[tab.id]}
+                onChange={() => toggleTab(tab.id)}
+                isDark={isDark}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Grupo 3: Posição (slider branco Apple) + Limpar Clipboard */}
+      <div className={`rounded-[16px] px-3 py-2.5 flex flex-col gap-2.5 ${groupBg}`}>
         <div>
-          <div className="flex items-center justify-between text-[11px] mb-1">
-            <span className="font-medium">Distância do topo</span>
-            <span className="font-mono opacity-75">{settings.topOffset}px</span>
+          <div className="flex items-center justify-between text-[12px] mb-1.5">
+            <span className="font-medium tracking-[-0.01em]">
+              Distância do topo
+            </span>
+            <span className={`text-[11px] tabular-nums ${subText}`}>
+              {settings.topOffset}px
+            </span>
           </div>
           <input
             type="range"
@@ -169,22 +199,25 @@ export function SettingsPanel({
             max={32}
             value={settings.topOffset}
             onChange={(e) => handleOffset(Number(e.target.value))}
-            className="w-full h-1.5 accent-emerald-500 cursor-pointer"
+            className="apple-slider w-full"
+            style={{
+              background: isDark
+                ? `linear-gradient(to right, #ffffff ${(settings.topOffset / 32) * 100}%, rgba(255,255,255,0.18) ${(settings.topOffset / 32) * 100}%)`
+                : `linear-gradient(to right, #000000 ${(settings.topOffset / 32) * 100}%, rgba(0,0,0,0.14) ${(settings.topOffset / 32) * 100}%)`,
+            }}
           />
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-current/10">
-          <span className={`text-[11px] ${subText}`}>
-            Histórico do Clipboard (não fixados)
+        <div className={`flex items-center justify-between pt-2 border-t ${divider}`}>
+          <span className={`text-[11.5px] ${subText}`}>
+            Clipboard (não fixados)
           </span>
           <button
             onClick={handleClearClipboard}
-            className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors ${
               cleared
-                ? "bg-emerald-500/20 text-emerald-400"
-                : isDark
-                ? "bg-red-500/15 text-red-400 hover:bg-red-500/25"
-                : "bg-red-500/10 text-red-600 hover:bg-red-500/20"
+                ? "bg-[#34C759]/20 text-[#34C759]"
+                : "bg-[#FF453A]/15 text-[#FF453A] hover:bg-[#FF453A]/25"
             }`}
           >
             {cleared ? (
