@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LazyMotion, domAnimation, m, type Transition } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -74,20 +74,37 @@ export function DynamicIsland() {
   const [audioPeak, setAudioPeak] = useState(0);
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
   const [cbshub, setCbshub] = useState<CbsHubState>(EMPTY_CBSHUB);
+  const prevInCallRef = useRef(false);
 
   const resolvedTheme = useSystemTheme(settings.theme);
   const isDark = resolvedTheme === "dark";
 
+  const hasActiveCbsHubCall =
+    settings.enabledTabs.cbshub && cbshub.connected && cbshub.in_call;
+
+  // A aba cbsHUB só aparece na barra quando houver uma ligação ativa
   const visibleTabs = useMemo(
-    () => ALL_TABS.filter((t) => settings.enabledTabs[t.id]),
-    [settings.enabledTabs]
+    () =>
+      ALL_TABS.filter((t) =>
+        t.id === "cbshub" ? hasActiveCbsHubCall : settings.enabledTabs[t.id]
+      ),
+    [settings.enabledTabs, hasActiveCbsHubCall]
   );
 
+  // Ao iniciar uma chamada, foca automaticamente a aba cbsHUB; ao encerrar, volta para a primeira aba visível
   useEffect(() => {
-    if (visibleTabs.length > 0 && !settings.enabledTabs[activeTab]) {
+    if (hasActiveCbsHubCall && !prevInCallRef.current) {
+      setActiveTab("cbshub");
+    }
+    prevInCallRef.current = hasActiveCbsHubCall;
+  }, [hasActiveCbsHubCall]);
+
+  useEffect(() => {
+    const isStillVisible = visibleTabs.some((t) => t.id === activeTab);
+    if (visibleTabs.length > 0 && !isStillVisible) {
       setActiveTab(visibleTabs[0].id);
     }
-  }, [visibleTabs, settings.enabledTabs, activeTab]);
+  }, [visibleTabs, activeTab]);
 
   useEffect(() => {
     const modeCode = mode === "settings" ? 2 : mode === "expanded" ? 1 : 0;
@@ -173,8 +190,6 @@ export function DynamicIsland() {
     updateSettings({ ...settings, theme: nextTheme });
   };
 
-  const showCbsHubCallPill =
-    settings.enabledTabs.cbshub && cbshub.connected && cbshub.in_call;
   const activeSpeaker = cbshub.participants.find((p) => p.speaking);
 
   const surfaceClass = isDark
@@ -206,7 +221,7 @@ export function DynamicIsland() {
             className="absolute top-0 left-[126px] w-[188px] h-[36px] flex items-center justify-between gap-2 px-3"
             style={{ pointerEvents: mode === "collapsed" ? "auto" : "none" }}
           >
-            {showCbsHubCallPill ? (
+            {hasActiveCbsHubCall ? (
               <>
                 <div className="flex items-center gap-2 min-w-0">
                   {cbshub.muted ? (
@@ -275,15 +290,15 @@ export function DynamicIsland() {
             }}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-1">
                 {visibleTabs.map((tab) => {
                   const isActive = activeTab === tab.id;
-                  const showLiveDot = tab.id === "cbshub" && cbshub.in_call;
+                  const showLiveDot = tab.id === "cbshub" && hasActiveCbsHubCall;
                   return (
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium tracking-[-0.01em] transition-colors ${
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium tracking-[-0.01em] transition-colors ${
                         isActive
                           ? isDark
                             ? "bg-white text-black"
@@ -344,7 +359,7 @@ export function DynamicIsland() {
                   audioPeak={audioPeak}
                 />
               )}
-              {activeTab === "cbshub" && (
+              {activeTab === "cbshub" && hasActiveCbsHubCall && (
                 <CbsHubWidget state={cbshub} isDark={isDark} />
               )}
               {activeTab === "clipboard" && (
