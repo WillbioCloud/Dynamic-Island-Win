@@ -16,7 +16,7 @@
         "label": "main",
         "title": "Dynamic Island",
         "width": 480,
-        "height": 220,
+        "height": 380,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,

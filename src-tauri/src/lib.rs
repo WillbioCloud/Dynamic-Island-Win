@@ -12,10 +12,7 @@ use platform::win32_window::{
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow};
 
 #[tauri::command]
 fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> {
@@ -25,8 +22,8 @@ fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn set_island_expanded(hit: State<'_, Arc<IslandHitState>>, expanded: bool) {
-    hit.is_expanded.store(expanded, Ordering::Relaxed);
+fn set_island_mode(hit: State<'_, Arc<IslandHitState>>, mode: u8) {
+    hit.mode.store(mode.min(2), Ordering::Relaxed);
 }
 
 #[tauri::command]
@@ -47,37 +44,6 @@ fn set_island_top_offset(app: AppHandle, offset_y: i32) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-#[tauri::command]
-fn open_settings_window(app: AppHandle) -> Result<(), String> {
-    if let Some(win) = app.get_webview_window("settings") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-        return Ok(());
-    }
-
-    WebviewWindowBuilder::new(
-        &app,
-        "settings",
-        WebviewUrl::App("index.html?view=settings".into()),
-    )
-    .title("Configurações — Dynamic Island Win")
-    .inner_size(460.0, 520.0)
-    .resizable(false)
-    .center()
-    .decorations(true)
-    .build()
-    .map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-
-#[tauri::command]
-fn broadcast_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
-    app.emit("settings-updated", settings)
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -173,10 +139,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_click_through,
-            set_island_expanded,
+            set_island_mode,
             set_island_top_offset,
-            open_settings_window,
-            broadcast_settings,
             check_fullscreen,
             get_clipboard_history,
             copy_clipboard_item,

@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
@@ -15,11 +15,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_MOUSEMOVE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
+pub const MODE_COLLAPSED: u8 = 0;
+pub const MODE_EXPANDED: u8 = 1;
+pub const MODE_SETTINGS: u8 = 2;
+
 /// Estado compartilhado entre o hook WH_MOUSE_LL e a thread do Tauri
 pub struct IslandHitState {
     pub hwnd_raw: isize,
     pub scale_factor: f64,
-    pub is_expanded: AtomicBool,
+    /// 0 = collapsed, 1 = expanded, 2 = settings
+    pub mode: AtomicU8,
     pub is_hovered: AtomicBool,
 }
 
@@ -73,7 +78,7 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
     Arc::new(IslandHitState {
         hwnd_raw,
         scale_factor,
-        is_expanded: AtomicBool::new(false),
+        mode: AtomicU8::new(MODE_COLLAPSED),
         is_hovered: AtomicBool::new(false),
     })
 }
@@ -105,15 +110,12 @@ pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
             while let Ok(entered) = rx.recv() {
                 if entered {
                     if is_fullscreen_app_active() {
-                        #[cfg(debug_assertions)]
-                        eprintln!("[Island] Hover ignorado (tela cheia exclusiva ativa)");
                         hit_worker.is_hovered.store(false, Ordering::Relaxed);
                         continue;
                     }
-                    #[cfg(debug_assertions)]
-                    eprintln!("[Island] Hover ENTER -> expandindo");
-
-                    hit_worker.is_expanded.store(true, Ordering::Relaxed);
+                    if hit_worker.mode.load(Ordering::Relaxed) == MODE_COLLAPSED {
+                        hit_worker.mode.store(MODE_EXPANDED, Ordering::Relaxed);
+                    }
                     let app_main = app_worker.clone();
                     let _ = app_worker.run_on_main_thread(move || {
                         if let Some(win) = app_main.get_webview_window("main") {
@@ -122,10 +124,7 @@ pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
                     });
                     let _ = app_worker.emit("island-hover", true);
                 } else {
-                    #[cfg(debug_assertions)]
-                    eprintln!("[Island] Hover LEAVE -> recolhendo");
-
-                    hit_worker.is_expanded.store(false, Ordering::Relaxed);
+                    hit_worker.mode.store(MODE_COLLAPSED, Ordering::Relaxed);
                     let app_main = app_worker.clone();
                     let _ = app_worker.run_on_main_thread(move || {
                         if let Some(win) = app_main.get_webview_window("main") {
@@ -179,12 +178,13 @@ unsafe extern "system" fn mouse_ll_proc(
                 let center_x = (rect.left + rect.right) / 2;
                 let top_y = rect.top;
 
-                let expanded = ctx.hit.is_expanded.load(Ordering::Relaxed);
+                let mode = ctx.hit.mode.load(Ordering::Relaxed);
 
-                let (half_w, height) = if expanded {
-                    ((226.0 * s) as i32, (206.0 * s) as i32)
-                } else {
-                    ((94.0 * s) as i32, (52.0 * s) as i32)
+                // Retângulo ativo proporcional ao estado atual da pílula
+                let (half_w, height) = match mode {
+                    MODE_SETTINGS => ((226.0 * s) as i32, (374.0 * s) as i32),
+                    MODE_EXPANDED => ((226.0 * s) as i32, (206.0 * s) as i32),
+                    _ => ((98.0 * s) as i32, (52.0 * s) as i32),
                 };
 
                 let inside = mouse.pt.x >= (center_x - half_w)
