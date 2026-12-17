@@ -58,13 +58,18 @@ fn toggle_pin_clipboard_item(state: State<'_, Arc<ClipboardState>>, id: u64) {
 }
 
 #[tauri::command]
-fn get_current_media() -> Option<MediaInfo> {
-    fetch_current_media()
+async fn get_current_media() -> Option<MediaInfo> {
+    tauri::async_runtime::spawn_blocking(fetch_current_media)
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
-fn media_control(action: String) -> Result<(), String> {
-    send_media_command(&action)
+async fn media_control(action: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || send_media_command(&action))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

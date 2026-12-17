@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
@@ -52,6 +54,16 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
             let new_style =
                 ex_style | WS_EX_NOACTIVATE.0 as isize | WS_EX_TOOLWINDOW.0 as isize;
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_style);
+
+            #[cfg(debug_assertions)]
+            {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(hwnd, &mut r);
+                eprintln!(
+                    "[Island] HWND={hwnd_raw} scale={scale_factor} rect=({}, {}, {}, {})",
+                    r.left, r.top, r.right, r.bottom
+                );
+            }
         }
     }
 
@@ -67,7 +79,6 @@ pub fn configure_island_window(window: &WebviewWindow) -> Arc<IslandHitState> {
 }
 
 /// Retorna true apenas para tela cheia exclusiva (jogos D3D) ou modo apresentação.
-/// Evita QUNS_BUSY porque costuma dar falso positivo em apps maximizados no Windows 11.
 pub fn is_fullscreen_app_active() -> bool {
     unsafe {
         match SHQueryUserNotificationState() {
@@ -81,13 +92,11 @@ pub fn is_fullscreen_app_active() -> bool {
 }
 
 /// Hook WH_MOUSE_LL não-bloqueante:
-/// - O callback do mouse faz apenas cálculo geométrico com GetWindowRect (< 2µs) e envia bool no canal.
-/// - Uma thread worker separada chama set_ignore_cursor_events + emit, impedindo o Windows de
-///   remover o hook por timeout (LowLevelHooksTimeout).
+/// - Callback faz apenas cálculo geométrico com GetWindowRect (< 2µs) e envia bool no canal.
+/// - Worker despacha set_ignore_cursor_events na main thread (run_on_main_thread) e emite evento.
 pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
     let (tx, rx) = mpsc::channel::<bool>();
 
-    // Worker que aplica click-through e emite eventos fora do callback WH_MOUSE_LL
     let app_worker = app.clone();
     let hit_worker = hit.clone();
     std::thread::Builder::new()
@@ -96,40 +105,60 @@ pub fn spawn_mouse_hit_tester(app: AppHandle, hit: Arc<IslandHitState>) {
             while let Ok(entered) = rx.recv() {
                 if entered {
                     if is_fullscreen_app_active() {
+                        #[cfg(debug_assertions)]
+                        eprintln!("[Island] Hover ignorado (tela cheia exclusiva ativa)");
                         hit_worker.is_hovered.store(false, Ordering::Relaxed);
                         continue;
                     }
+                    #[cfg(debug_assertions)]
+                    eprintln!("[Island] Hover ENTER -> expandindo");
+
                     hit_worker.is_expanded.store(true, Ordering::Relaxed);
-                    if let Some(win) = app_worker.get_webview_window("main") {
-                        let _ = win.set_ignore_cursor_events(false);
-                    }
+                    let app_main = app_worker.clone();
+                    let _ = app_worker.run_on_main_thread(move || {
+                        if let Some(win) = app_main.get_webview_window("main") {
+                            let _ = win.set_ignore_cursor_events(false);
+                        }
+                    });
                     let _ = app_worker.emit("island-hover", true);
                 } else {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[Island] Hover LEAVE -> recolhendo");
+
                     hit_worker.is_expanded.store(false, Ordering::Relaxed);
-                    if let Some(win) = app_worker.get_webview_window("main") {
-                        let _ = win.set_ignore_cursor_events(true);
-                    }
+                    let app_main = app_worker.clone();
+                    let _ = app_worker.run_on_main_thread(move || {
+                        if let Some(win) = app_main.get_webview_window("main") {
+                            let _ = win.set_ignore_cursor_events(true);
+                        }
+                    });
                     let _ = app_worker.emit("island-hover", false);
                 }
             }
         })
         .expect("Falha ao iniciar worker de hover");
 
-    // Thread dedicada do hook WH_MOUSE_LL (0% CPU com mouse parado)
     std::thread::Builder::new()
         .name("win32-island-hit-test".into())
         .spawn(move || unsafe {
             let _ = HOOK_CTX.set(HookContext { hit, tx });
 
-            let hook: HHOOK = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), None, 0)
-                .expect("Falha ao registrar WH_MOUSE_LL");
+            let hmod = GetModuleHandleW(PCWSTR::null()).ok().map(Into::into);
+            match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_ll_proc), hmod, 0) {
+                Ok(hook) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[Island] WH_MOUSE_LL registrado com sucesso");
 
-            let mut msg = MSG::default();
-            while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
-                DispatchMessageW(&msg);
+                    let mut msg = MSG::default();
+                    while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                    let _ = UnhookWindowsHookEx(hook);
+                }
+                Err(e) => {
+                    eprintln!("[Island] ERRO ao registrar WH_MOUSE_LL: {e}");
+                }
             }
-
-            let _ = UnhookWindowsHookEx(hook);
         })
         .expect("Falha ao iniciar thread de hit-test");
 }
@@ -152,7 +181,6 @@ unsafe extern "system" fn mouse_ll_proc(
 
                 let expanded = ctx.hit.is_expanded.load(Ordering::Relaxed);
 
-                // Usa coordenadas físicas reais da janela (GetWindowRect), com folga confortável
                 let (half_w, height) = if expanded {
                     ((226.0 * s) as i32, (206.0 * s) as i32)
                 } else {
