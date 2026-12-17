@@ -1,6 +1,7 @@
 mod platform;
 
 use platform::audio_meter::{spawn_audio_meter, AudioMeterController};
+use platform::cbshub_bridge::{spawn_cbshub_bridge, CbsHubBridgeState, CbsHubState};
 use platform::clipboard_listener::{
     spawn_clipboard_listener, write_text_to_clipboard, ClipboardItem, ClipboardState,
 };
@@ -119,16 +120,28 @@ fn get_system_stats(state: State<'_, Arc<SystemStatsState>>) -> SystemStats {
     state.read_now()
 }
 
+#[tauri::command]
+fn get_cbshub_state(bridge: State<'_, Arc<CbsHubBridgeState>>) -> CbsHubState {
+    bridge.snapshot()
+}
+
+#[tauri::command]
+fn cbshub_command(bridge: State<'_, Arc<CbsHubBridgeState>>, action: String) -> Result<(), String> {
+    bridge.send_command(&action)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let clipboard_state = Arc::new(ClipboardState::new());
     let stats_state = Arc::new(SystemStatsState::new());
     let audio_meter = Arc::new(AudioMeterController::new());
+    let cbshub_bridge = Arc::new(CbsHubBridgeState::new());
 
     tauri::Builder::default()
         .manage(clipboard_state.clone())
         .manage(stats_state)
         .manage(audio_meter.clone())
+        .manage(cbshub_bridge.clone())
         .setup(move |app| {
             let main_window = app.get_webview_window("main").unwrap();
             let hit_state = configure_island_window(&main_window);
@@ -138,6 +151,7 @@ pub fn run() {
             spawn_clipboard_listener(app.handle().clone(), clipboard_state.clone());
             spawn_gsmtc_listener(app.handle().clone());
             spawn_audio_meter(app.handle().clone(), audio_meter.clone());
+            spawn_cbshub_bridge(app.handle().clone(), cbshub_bridge.clone());
 
             Ok(())
         })
@@ -154,7 +168,9 @@ pub fn run() {
             get_current_media,
             media_control,
             seek_media,
-            get_system_stats
+            get_system_stats,
+            get_cbshub_state,
+            cbshub_command
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar Dynamic Island Win");

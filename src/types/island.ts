@@ -1,4 +1,4 @@
-export type IslandTab = "media" | "clipboard" | "timer" | "system";
+export type IslandTab = "media" | "cbshub" | "clipboard" | "timer" | "system";
 export type ThemePreference = "system" | "dark" | "light";
 
 export interface MediaInfo {
@@ -23,6 +23,34 @@ export interface SystemStats {
   ram_used_gb: number;
   ram_total_gb: number;
   ram_percent: number;
+}
+
+export interface CbsHubParticipant {
+  id: string;
+  name: string;
+  avatar: string | null;
+  speaking: boolean;
+  muted: boolean;
+  deafened: boolean;
+  screen_sharing: boolean;
+}
+
+export interface CbsHubMessagePreview {
+  sender: string;
+  text: string;
+  channel: string | null;
+  timestamp: number;
+}
+
+export interface CbsHubState {
+  connected: boolean;
+  in_call: boolean;
+  room_name: string;
+  muted: boolean;
+  deafened: boolean;
+  screen_sharing: boolean;
+  participants: CbsHubParticipant[];
+  last_message: CbsHubMessagePreview | null;
 }
 
 export interface IslandSettings {

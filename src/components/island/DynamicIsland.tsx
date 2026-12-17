@@ -2,16 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { LazyMotion, domAnimation, m, type Transition } from "framer-motion";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Moon, Sun, Monitor, Settings } from "lucide-react";
+import { Moon, Sun, Monitor, Settings, Phone, MicOff } from "lucide-react";
 import { useSystemTheme } from "../../hooks/useSystemTheme";
 import { loadSettings, saveSettings } from "../../utils/settings";
 import { AudioBars } from "./AudioBars";
 import { MediaWidget } from "../widgets/MediaWidget";
+import { CbsHubWidget } from "../widgets/CbsHubWidget";
 import { ClipboardWidget } from "../widgets/ClipboardWidget";
 import { TimerWidget } from "../widgets/TimerWidget";
 import { SystemWidget } from "../widgets/SystemWidget";
 import { SettingsPanel } from "../settings/SettingsPanel";
 import type {
+  CbsHubState,
   ClipboardItem,
   IslandSettings,
   IslandTab,
@@ -45,10 +47,22 @@ const CLIP_VARIANTS = {
 
 const ALL_TABS: { id: IslandTab; label: string }[] = [
   { id: "media", label: "Mídia" },
+  { id: "cbshub", label: "cbsHUB" },
   { id: "clipboard", label: "Clipboard" },
   { id: "timer", label: "Timer" },
   { id: "system", label: "Sistema" },
 ];
+
+const EMPTY_CBSHUB: CbsHubState = {
+  connected: false,
+  in_call: false,
+  room_name: "",
+  muted: false,
+  deafened: false,
+  screen_sharing: false,
+  participants: [],
+  last_message: null,
+};
 
 export function DynamicIsland() {
   const [mode, setMode] = useState<IslandMode>("collapsed");
@@ -59,6 +73,7 @@ export function DynamicIsland() {
   const [media, setMedia] = useState<MediaInfo | null>(null);
   const [audioPeak, setAudioPeak] = useState(0);
   const [clipboardItems, setClipboardItems] = useState<ClipboardItem[]>([]);
+  const [cbshub, setCbshub] = useState<CbsHubState>(EMPTY_CBSHUB);
 
   const resolvedTheme = useSystemTheme(settings.theme);
   const isDark = resolvedTheme === "dark";
@@ -102,6 +117,9 @@ export function DynamicIsland() {
     invoke<MediaInfo | null>("get_current_media")
       .then(setMedia)
       .catch(() => {});
+    invoke<CbsHubState>("get_cbshub_state")
+      .then(setCbshub)
+      .catch(() => {});
     refreshClipboard();
 
     const unlistenHover = listen<boolean>("island-hover", (event) => {
@@ -127,11 +145,16 @@ export function DynamicIsland() {
       setAudioPeak(event.payload);
     });
 
+    const unlistenCbsHub = listen<CbsHubState>("cbshub-updated", (event) => {
+      setCbshub(event.payload);
+    });
+
     return () => {
       unlistenHover.then((fn) => fn());
       unlistenClip.then((fn) => fn());
       unlistenMedia.then((fn) => fn());
       unlistenPeak.then((fn) => fn());
+      unlistenCbsHub.then((fn) => fn());
     };
   }, [refreshClipboard]);
 
@@ -149,6 +172,10 @@ export function DynamicIsland() {
         : "system";
     updateSettings({ ...settings, theme: nextTheme });
   };
+
+  const showCbsHubCallPill =
+    settings.enabledTabs.cbshub && cbshub.connected && cbshub.in_call;
+  const activeSpeaker = cbshub.participants.find((p) => p.speaking);
 
   const surfaceClass = isDark
     ? "bg-black text-white border border-white/10 shadow-[0_14px_40px_rgba(0,0,0,0.7)]"
@@ -169,7 +196,7 @@ export function DynamicIsland() {
           }}
           className={`pointer-events-auto relative w-[440px] h-[378px] overflow-hidden transition-colors duration-200 ${surfaceClass}`}
         >
-          {/* Estado Recolhido — Essência Apple: mini capa na esquerda + 6 barrinhas reativas na direita */}
+          {/* Estado Recolhido — Prioridade para chamada ativa no cbsHUB (estilo iOS Call) ou mídia */}
           <m.div
             animate={{
               opacity: mode === "collapsed" ? 1 : 0,
@@ -179,27 +206,58 @@ export function DynamicIsland() {
             className="absolute top-0 left-[126px] w-[188px] h-[36px] flex items-center justify-between gap-2 px-3"
             style={{ pointerEvents: mode === "collapsed" ? "auto" : "none" }}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              {media?.thumbnail_base64 ? (
-                <img
-                  src={`data:image/png;base64,${media.thumbnail_base64}`}
-                  alt=""
-                  className="w-5 h-5 rounded-[6px] object-cover shrink-0"
-                />
-              ) : (
-                <span
-                  className={`h-2 w-2 rounded-full shrink-0 ${
-                    media?.is_playing ? "bg-[#34C759]" : "bg-neutral-500"
-                  }`}
-                />
-              )}
-              <span className="text-[11.5px] font-medium tracking-[-0.015em] truncate">
-                {media?.title ? media.title : "Dynamic Island"}
-              </span>
-            </div>
+            {showCbsHubCallPill ? (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  {cbshub.muted ? (
+                    <MicOff className="w-3.5 h-3.5 text-[#FF453A] shrink-0" />
+                  ) : (
+                    <Phone className="w-3.5 h-3.5 text-[#34C759] shrink-0" />
+                  )}
+                  <span className="text-[11.5px] font-medium tracking-[-0.015em] truncate">
+                    {activeSpeaker
+                      ? activeSpeaker.name
+                      : cbshub.room_name || "cbsHUB"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeSpeaker && (
+                    <span className="h-2 w-2 rounded-full bg-[#34C759]" />
+                  )}
+                  <span className="text-[10.5px] font-semibold tabular-nums text-[#34C759]">
+                    {cbshub.participants.length || 1}
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  {media?.thumbnail_base64 ? (
+                    <img
+                      src={`data:image/png;base64,${media.thumbnail_base64}`}
+                      alt=""
+                      className="w-5 h-5 rounded-[6px] object-cover shrink-0"
+                    />
+                  ) : (
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        media?.is_playing ? "bg-[#34C759]" : "bg-neutral-500"
+                      }`}
+                    />
+                  )}
+                  <span className="text-[11.5px] font-medium tracking-[-0.015em] truncate">
+                    {media?.title ? media.title : "Dynamic Island"}
+                  </span>
+                </div>
 
-            {settings.showAudioBars && media?.title && (
-              <AudioBars isPlaying={media.is_playing} peak={audioPeak} compact />
+                {settings.showAudioBars && media?.title && (
+                  <AudioBars
+                    isPlaying={media.is_playing}
+                    peak={audioPeak}
+                    compact
+                  />
+                )}
+              </>
             )}
           </m.div>
 
@@ -216,15 +274,16 @@ export function DynamicIsland() {
               pointerEvents: mode === "expanded" ? "auto" : "none",
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-0.5">
                 {visibleTabs.map((tab) => {
                   const isActive = activeTab === tab.id;
+                  const showLiveDot = tab.id === "cbshub" && cbshub.in_call;
                   return (
                     <button
                       key={tab.id}
                       onClick={() => setActiveTab(tab.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium tracking-[-0.01em] transition-colors ${
+                      className={`flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium tracking-[-0.01em] transition-colors ${
                         isActive
                           ? isDark
                             ? "bg-white text-black"
@@ -234,6 +293,9 @@ export function DynamicIsland() {
                           : "text-black/55 hover:bg-black/8 hover:text-black"
                       }`}
                     >
+                      {showLiveDot && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#34C759]" />
+                      )}
                       {tab.label}
                     </button>
                   );
@@ -281,6 +343,9 @@ export function DynamicIsland() {
                   showAudioBars={settings.showAudioBars}
                   audioPeak={audioPeak}
                 />
+              )}
+              {activeTab === "cbshub" && (
+                <CbsHubWidget state={cbshub} isDark={isDark} />
               )}
               {activeTab === "clipboard" && (
                 <ClipboardWidget
