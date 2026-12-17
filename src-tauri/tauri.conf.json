@@ -27,7 +27,7 @@
         "minimizable": false,
         "focus": false,
         "visible": true,
-        "additionalBrowserArguments": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
       }
     ],
     "security": {
