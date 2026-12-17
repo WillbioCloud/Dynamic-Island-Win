@@ -14,6 +14,8 @@ interface SettingsPanelProps {
   onClose: () => void;
 }
 
+const PERMANENT_TABS: IslandTab[] = ["media", "clipboard", "timer", "system"];
+
 const TAB_ITEMS: { id: IslandTab; label: string }[] = [
   { id: "media", label: "Mídia" },
   { id: "cbshub", label: "cbsHUB" },
@@ -69,8 +71,12 @@ export function SettingsPanel({
   };
 
   const toggleTab = (id: IslandTab) => {
-    const activeCount = Object.values(settings.enabledTabs).filter(Boolean).length;
-    if (settings.enabledTabs[id] && activeCount <= 1) return;
+    if (PERMANENT_TABS.includes(id)) {
+      const permanentActiveCount = PERMANENT_TABS.filter(
+        (t) => settings.enabledTabs[t]
+      ).length;
+      if (settings.enabledTabs[id] && permanentActiveCount <= 1) return;
+    }
     onUpdate({
       ...settings,
       enabledTabs: {
