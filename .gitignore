@@ -4,87 +4,7 @@ src-tauri/target
 .DS_Store
 *.log
 
-**/*.rs
-**/*.toml
-**/*.md
-**/*.ts
-**/*.tsx
-**/*.py
-**/*.js
-**/*.vue
-**/*.css
-**/*.scss
-**/*.html
-.agent/
-.agent
-.gemini/
-.gemini
-.cursor/
-.cursor
-
-# Ignore build outputs
-*.o
-*.so
-*.dll
-*.lib
-*.exe
-*.app
-
-# Ignore temporary files
-*.tmp
-*.temp
-*.log
-*.bak
-*.orig
-
-# Ignore IDE files
-.vscode/
-.idea/
-*.swp
-*.swo
-*.swo1
-*.swo2
-
-
-# ===========================
-# Rust-specific ignores
-# ===========================
-
-# Target directories (main build outputs)
-target/
-
-# Incremental compilation data
-target/.rustc_info.json
-
-# Cargo.lock updates from agentic editing
-# When the agent edits Cargo.lock, it triggers build warnings.
-# We only want to track manual `cargo check` or `cargo build` changes.
-!src-tauri/Cargo.lock
-
-# =================================
-# Tauri-specific ignores
-# =================================
-
-# Frontend build outputs
-frontend/node_modules/
-dist/
-build/
-
-# Tauri build cache
-.tauri/build-cache/
-
-# =================================
-# Editor and OS-specific ignores
-# =================================
-
-.vscode/
-.idea/
-.DS_Store
-Thumbs.db
-
-# =================================
-# AI agent specific ignores
-# =================================
+==========================
 
 # Agent workflow artifacts
 .agent/
@@ -94,39 +14,8 @@ Thumbs.db
 .arc/
 .github/skills/
 
-# Agent-generated documentation
-src-tauri/docs-from-ai/
-src-tauri/design-specs/
-src-tauri/architecture-decisions/
-
-# Agent-generated test files
-src-tauri/tests-from-ai/
-src-tauri/integration-tests/
-
-# Agent-generated config files
-src-tauri/agent-configs/
-src-tauri/.github/instructions/
-
-# =================================
-# Environment-specific ignores
-# =================================
-
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
-
-# =================================
-# Temporary build files
-# =================================
-
-*.tmp
-*.log
-*.bak
-*.orig
-
-*.lock
-**/*.lock
-!frontend/node_modules/
-!src-tauri/target/
