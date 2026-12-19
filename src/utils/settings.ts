@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: IslandSettings = {
   },
   topOffset: 8,
   showAudioBars: true,
+  enableNotifications: true,
 };
 
 export function loadSettings(): IslandSettings {

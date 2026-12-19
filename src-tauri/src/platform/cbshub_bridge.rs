@@ -1,8 +1,10 @@
+use crate::platform::notifications_winrt::{IslandNotification, NotificationState};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 pub const CBSHUB_BRIDGE_ADDR: &str = "127.0.0.1:47821";
@@ -21,6 +23,18 @@ pub struct CbsHubParticipant {
     pub deafened: bool,
     #[serde(default)]
     pub screen_sharing: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CbsHubRingingCall {
+    pub id: String,
+    pub peer_name: String,
+    #[serde(default)]
+    pub avatar_color: Option<String>,
+    #[serde(default)]
+    pub with_video: bool,
+    #[serde(default)]
+    pub channel_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +65,10 @@ pub struct CbsHubState {
     pub participants: Vec<CbsHubParticipant>,
     #[serde(default)]
     pub last_message: Option<CbsHubMessagePreview>,
+    #[serde(default)]
+    pub incoming_call: Option<CbsHubRingingCall>,
+    #[serde(default)]
+    pub outgoing_call: Option<CbsHubRingingCall>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +87,10 @@ enum IncomingPacket {
         screen_sharing: bool,
         #[serde(default)]
         participants: Vec<CbsHubParticipant>,
+        #[serde(default)]
+        incoming_call: Option<CbsHubRingingCall>,
+        #[serde(default)]
+        outgoing_call: Option<CbsHubRingingCall>,
     },
     Message {
         sender: String,
@@ -92,6 +114,7 @@ pub struct CbsHubBridgeState {
     state: Mutex<CbsHubState>,
     writer: Mutex<Option<TcpStream>>,
     active_conn_id: AtomicU64,
+    msg_seq: AtomicU64,
 }
 
 impl CbsHubBridgeState {
@@ -100,6 +123,7 @@ impl CbsHubBridgeState {
             state: Mutex::new(CbsHubState::default()),
             writer: Mutex::new(None),
             active_conn_id: AtomicU64::new(0),
+            msg_seq: AtomicU64::new(1),
         }
     }
 
@@ -107,10 +131,20 @@ impl CbsHubBridgeState {
         self.state.lock().unwrap().clone()
     }
 
+    pub fn is_connected(&self) -> bool {
+        self.state.lock().unwrap().connected
+    }
+
     pub fn send_command(&self, action: &str) -> Result<(), String> {
         match action {
-            "toggle_mute" | "toggle_deafen" | "leave_call" | "focus_window"
-            | "toggle_screen_share" => {}
+            "toggle_mute"
+            | "toggle_deafen"
+            | "leave_call"
+            | "focus_window"
+            | "toggle_screen_share"
+            | "accept_call"
+            | "reject_call"
+            | "cancel_call" => {}
             _ => return Err(format!("Ação cbsHUB inválida: {action}")),
         }
 
@@ -142,8 +176,12 @@ impl CbsHubBridgeState {
 }
 
 /// Servidor TCP local leve em `127.0.0.1:47821` (NDJSON, zero polling, 0.0% CPU em idle).
-/// Recebe eventos de estado/chat do app Electron `cbsHUB` e devolve comandos bidirecionais.
-pub fn spawn_cbshub_bridge(app: AppHandle, bridge: Arc<CbsHubBridgeState>) {
+/// Recebe eventos de estado/chamadas/chat do app Electron `cbsHUB` e devolve comandos bidirecionais.
+pub fn spawn_cbshub_bridge(
+    app: AppHandle,
+    bridge: Arc<CbsHubBridgeState>,
+    notifications: Arc<NotificationState>,
+) {
     std::thread::Builder::new()
         .name("cbshub-local-bridge".into())
         .spawn(move || {
@@ -162,10 +200,13 @@ pub fn spawn_cbshub_bridge(app: AppHandle, bridge: Arc<CbsHubBridgeState>) {
                 let conn_id = bridge.active_conn_id.fetch_add(1, Ordering::SeqCst) + 1;
                 let app_conn = app.clone();
                 let bridge_conn = bridge.clone();
+                let notif_conn = notifications.clone();
 
                 let _ = std::thread::Builder::new()
                     .name(format!("cbshub-client-{conn_id}"))
-                    .spawn(move || handle_client(stream, conn_id, app_conn, bridge_conn));
+                    .spawn(move || {
+                        handle_client(stream, conn_id, app_conn, bridge_conn, notif_conn)
+                    });
             }
         })
         .expect("Falha ao iniciar ponte local do cbsHUB");
@@ -176,6 +217,7 @@ fn handle_client(
     conn_id: u64,
     app: AppHandle,
     bridge: Arc<CbsHubBridgeState>,
+    notifications: Arc<NotificationState>,
 ) {
     let _ = stream.set_nodelay(true);
 
@@ -210,6 +252,8 @@ fn handle_client(
                         deafened,
                         screen_sharing,
                         participants,
+                        incoming_call,
+                        outgoing_call,
                     }) => {
                         let snapshot = {
                             let mut st = bridge.state.lock().unwrap();
@@ -220,6 +264,8 @@ fn handle_client(
                             st.deafened = deafened;
                             st.screen_sharing = screen_sharing;
                             st.participants = participants;
+                            st.incoming_call = incoming_call;
+                            st.outgoing_call = outgoing_call;
                             st.clone()
                         };
                         let _ = app.emit("cbshub-updated", snapshot);
@@ -230,11 +276,20 @@ fn handle_client(
                         channel,
                         timestamp,
                     }) => {
+                        let now_ts = if timestamp > 0 {
+                            timestamp
+                        } else {
+                            SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0)
+                        };
+
                         let preview = CbsHubMessagePreview {
-                            sender,
-                            text,
-                            channel,
-                            timestamp,
+                            sender: sender.clone(),
+                            text: text.clone(),
+                            channel: channel.clone(),
+                            timestamp: now_ts,
                         };
                         let snapshot = {
                             let mut st = bridge.state.lock().unwrap();
@@ -244,6 +299,30 @@ fn handle_client(
                         };
                         let _ = app.emit("cbshub-message", preview);
                         let _ = app.emit("cbshub-updated", snapshot);
+
+                        let seq = bridge.msg_seq.fetch_add(1, Ordering::Relaxed);
+                        let app_label = match channel.as_deref() {
+                            Some(ch) if !ch.is_empty() && ch != "cbsHUB" => {
+                                format!("cbsHUB • {ch}")
+                            }
+                            _ => "cbsHUB".to_string(),
+                        };
+                        let notif = IslandNotification {
+                            id: format!("cbshub-msg-{now_ts}-{seq}"),
+                            winrt_id: None,
+                            source: "cbshub".to_string(),
+                            kind: "notification".to_string(),
+                            app_name: app_label,
+                            aumid: "com.will.cbshub".to_string(),
+                            title: sender,
+                            body: text,
+                            icon_base64: None,
+                            timestamp: now_ts,
+                            can_accept_decline: false,
+                            accept_label: None,
+                            decline_label: None,
+                        };
+                        notifications.push_and_emit(&app, notif);
                     }
                     Ok(IncomingPacket::Ping) => {
                         bridge.send_pong();

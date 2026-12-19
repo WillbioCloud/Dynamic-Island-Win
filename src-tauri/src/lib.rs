@@ -9,11 +9,14 @@ use platform::clipboard_listener::{
 use platform::media_gsmtc::{
     fetch_current_media, seek_media_position, send_media_command, spawn_gsmtc_listener, MediaInfo,
 };
+use platform::notifications_winrt::{
+    spawn_notification_listener, IslandNotification, NotificationListenerStatus, NotificationState,
+};
 use platform::system_stats::{SystemStats, SystemStatsState};
 use platform::win32_window::{
-    configure_island_window, is_fullscreen_app_active, spawn_mouse_hit_tester, IslandHitState,
+    configure_island_window, focus_external_app, is_fullscreen_app_active, spawn_mouse_hit_tester,
+    sync_island_mode, IslandHitState,
 };
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow};
 
@@ -25,8 +28,8 @@ fn set_click_through(window: WebviewWindow, ignore: bool) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn set_island_mode(hit: State<'_, Arc<IslandHitState>>, mode: u8) {
-    hit.mode.store(mode.min(2), Ordering::Relaxed);
+fn set_island_mode(app: AppHandle, hit: State<'_, Arc<IslandHitState>>, mode: u8) {
+    sync_island_mode(&app, &hit, mode);
 }
 
 #[tauri::command]
@@ -139,18 +142,126 @@ fn cbshub_command(bridge: State<'_, Arc<CbsHubBridgeState>>, action: String) -> 
     bridge.send_command(&action)
 }
 
+#[tauri::command]
+fn get_notifications(state: State<'_, Arc<NotificationState>>) -> Vec<IslandNotification> {
+    state.snapshot()
+}
+
+#[tauri::command]
+fn get_notification_listener_status(
+    state: State<'_, Arc<NotificationState>>,
+) -> NotificationListenerStatus {
+    state.status_snapshot()
+}
+
+#[tauri::command]
+fn dismiss_notification(app: AppHandle, state: State<'_, Arc<NotificationState>>, id: String) {
+    let _ = state.remove_by_id(&app, &id);
+}
+
+#[tauri::command]
+fn clear_notifications(app: AppHandle, state: State<'_, Arc<NotificationState>>) {
+    state.clear_all(&app);
+}
+
+#[tauri::command]
+async fn focus_notification(
+    app: AppHandle,
+    notifications: State<'_, Arc<NotificationState>>,
+    bridge: State<'_, Arc<CbsHubBridgeState>>,
+    hit: State<'_, Arc<IslandHitState>>,
+    id: String,
+) -> Result<(), String> {
+    let item = notifications
+        .find_by_id(&id)
+        .ok_or_else(|| "Notificação não encontrada".to_string())?;
+
+    let is_cbshub = item.source == "cbshub"
+        || item.aumid.to_lowercase().contains("cbshub")
+        || item.app_name.to_lowercase().starts_with("cbshub");
+
+    if is_cbshub && bridge.is_connected() {
+        let _ = notifications.remove_by_id(&app, &id);
+        return bridge.send_command("focus_window");
+    }
+
+    let notif_arc = (*notifications).clone();
+    let id_clone = id.clone();
+    let aumid = item.aumid.clone();
+    let app_name = item.app_name.clone();
+    let self_hwnd = hit.hwnd_raw;
+
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        // Se o Toast ainda estiver aberto na tela, tenta ativá-lo diretamente via UIA primeiro
+        if let Ok(true) = notif_arc.invoke_uia_action(&id_clone, "activate") {
+            return Ok(());
+        }
+        focus_external_app(&aumid, &app_name, self_hwnd)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let _ = notifications.remove_by_id(&app, &id);
+    res
+}
+
+#[tauri::command]
+async fn trigger_notification_action(
+    app: AppHandle,
+    notifications: State<'_, Arc<NotificationState>>,
+    hit: State<'_, Arc<IslandHitState>>,
+    id: String,
+    action: String,
+) -> Result<(), String> {
+    if action != "accept" && action != "decline" {
+        return Err("Ação inválida".into());
+    }
+
+    let item = notifications
+        .find_by_id(&id)
+        .ok_or_else(|| "Notificação não encontrada".to_string())?;
+
+    let notif_arc = (*notifications).clone();
+    let id_clone = id.clone();
+    let action_clone = action.clone();
+    let aumid = item.aumid.clone();
+    let app_name = item.app_name.clone();
+    let self_hwnd = hit.hwnd_raw;
+
+    let invoked = tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(true) = notif_arc.invoke_uia_action(&id_clone, &action_clone) {
+            return Ok(true);
+        }
+        if action_clone == "accept" {
+            focus_external_app(&aumid, &app_name, self_hwnd)?;
+            return Ok(true);
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let _ = notifications.remove_by_id(&app, &id);
+    if !invoked && action == "accept" {
+        return Err("Não foi possível acionar o aplicativo da chamada".into());
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let clipboard_state = Arc::new(ClipboardState::new());
     let stats_state = Arc::new(SystemStatsState::new());
     let audio_meter = Arc::new(AudioMeterController::new());
     let cbshub_bridge = Arc::new(CbsHubBridgeState::new());
+    let notification_state = Arc::new(NotificationState::new());
 
     tauri::Builder::default()
         .manage(clipboard_state.clone())
         .manage(stats_state)
         .manage(audio_meter.clone())
         .manage(cbshub_bridge.clone())
+        .manage(notification_state.clone())
         .setup(move |app| {
             let main_window = app.get_webview_window("main").unwrap();
             let hit_state = configure_island_window(&main_window);
@@ -160,7 +271,16 @@ pub fn run() {
             spawn_clipboard_listener(app.handle().clone(), clipboard_state.clone());
             spawn_gsmtc_listener(app.handle().clone());
             spawn_audio_meter(app.handle().clone(), audio_meter.clone());
-            spawn_cbshub_bridge(app.handle().clone(), cbshub_bridge.clone());
+            spawn_cbshub_bridge(
+                app.handle().clone(),
+                cbshub_bridge.clone(),
+                notification_state.clone(),
+            );
+            spawn_notification_listener(
+                app.handle().clone(),
+                notification_state.clone(),
+                cbshub_bridge.clone(),
+            );
 
             Ok(())
         })
@@ -179,7 +299,13 @@ pub fn run() {
             seek_media,
             get_system_stats,
             get_cbshub_state,
-            cbshub_command
+            cbshub_command,
+            get_notifications,
+            get_notification_listener_status,
+            dismiss_notification,
+            clear_notifications,
+            focus_notification,
+            trigger_notification_action
         ])
         .run(tauri::generate_context!())
         .expect("Erro ao executar Dynamic Island Win");

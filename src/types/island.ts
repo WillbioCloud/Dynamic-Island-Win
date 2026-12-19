@@ -39,6 +39,14 @@ export interface CbsHubParticipant {
   screen_sharing: boolean;
 }
 
+export interface CbsHubRingingCall {
+  id: string;
+  peer_name: string;
+  avatar_color: string | null;
+  with_video: boolean;
+  channel_id: string | null;
+}
+
 export interface CbsHubMessagePreview {
   sender: string;
   text: string;
@@ -55,6 +63,30 @@ export interface CbsHubState {
   screen_sharing: boolean;
   participants: CbsHubParticipant[];
   last_message: CbsHubMessagePreview | null;
+  incoming_call: CbsHubRingingCall | null;
+  outgoing_call: CbsHubRingingCall | null;
+}
+
+export interface IslandNotification {
+  id: string;
+  winrt_id: number | null;
+  source: "windows" | "cbshub";
+  kind: "notification" | "call";
+  app_name: string;
+  aumid: string;
+  title: string;
+  body: string;
+  icon_base64: string | null;
+  timestamp: number;
+  can_accept_decline: boolean;
+  accept_label: string | null;
+  decline_label: string | null;
+}
+
+export interface NotificationListenerStatus {
+  engine: string;
+  winrt_access: string;
+  uia_active: boolean;
 }
 
 export interface IslandSettings {
@@ -62,4 +94,5 @@ export interface IslandSettings {
   enabledTabs: Record<IslandTab, boolean>;
   topOffset: number;
   showAudioBars: boolean;
+  enableNotifications: boolean;
 }
