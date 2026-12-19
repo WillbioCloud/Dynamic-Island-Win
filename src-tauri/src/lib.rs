@@ -228,7 +228,7 @@ async fn trigger_notification_action(
     let app_name = item.app_name.clone();
     let self_hwnd = hit.hwnd_raw;
 
-    let invoked = tauri::async_runtime::spawn_blocking(move || {
+    let invoked = tauri::async_runtime::spawn_blocking(move || -> Result<bool, String> {
         if let Ok(true) = notif_arc.invoke_uia_action(&id_clone, &action_clone) {
             return Ok(true);
         }

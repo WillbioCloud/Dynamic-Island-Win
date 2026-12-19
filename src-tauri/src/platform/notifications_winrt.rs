@@ -169,7 +169,7 @@ impl NotificationState {
         let _ = app.emit("notifications-updated", snapshot);
     }
 
-    pub fn enrich_recent_with_uia(
+    fn enrich_recent_with_uia(
         &self,
         app: &AppHandle,
         title: &str,
@@ -206,7 +206,7 @@ impl NotificationState {
         Some(id)
     }
 
-    pub fn register_toast_action(&self, notif_id: String, entry: ToastActionEntry) {
+    fn register_toast_action(&self, notif_id: String, entry: ToastActionEntry) {
         let mut map = self.toast_actions.lock().unwrap();
         if map.len() >= 40 {
             if let Some(first_key) = map.keys().next().cloned() {
