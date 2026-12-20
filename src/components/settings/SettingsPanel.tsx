@@ -102,7 +102,7 @@ export function SettingsPanel({
   const subText = isDark ? "text-white/50" : "text-black/50";
 
   return (
-    <div className="w-full h-full flex flex-col gap-2">
+    <div className="w-full h-full flex flex-col gap-1.5">
       {/* Navegação estilo iOS Settings */}
       <div className="relative flex items-center justify-between h-6">
         <button
@@ -115,11 +115,11 @@ export function SettingsPanel({
         <span className="absolute left-1/2 -translate-x-1/2 text-[13px] font-semibold tracking-[-0.02em]">
           Ajustes
         </span>
-        <span className={`text-[10.5px] font-medium ${subText}`}>v0.4</span>
+        <span className={`text-[10.5px] font-medium ${subText}`}>v0.5</span>
       </div>
 
-      {/* Grupo 1: Aparência (Segmented Control + Switch pílula) */}
-      <div className={`rounded-[16px] p-2.5 ${groupBg}`}>
+      {/* Grupo 1: Aparência e Alertas */}
+      <div className={`rounded-[16px] px-3 py-2 ${groupBg}`}>
         <div
           className={`grid grid-cols-3 gap-1 p-0.5 rounded-[11px] ${
             isDark ? "bg-black/45" : "bg-black/6"
@@ -137,7 +137,7 @@ export function SettingsPanel({
               <button
                 key={id}
                 onClick={() => setTheme(id)}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-[9px] text-[11.5px] font-medium transition-colors ${
+                className={`flex items-center justify-center gap-1.5 py-1 rounded-[9px] text-[11.5px] font-medium transition-colors ${
                   active
                     ? isDark
                       ? "bg-[#3A3A3C] text-white shadow-sm"
@@ -154,8 +154,8 @@ export function SettingsPanel({
           })}
         </div>
 
-        <div className={`flex items-center justify-between mt-2 pt-2 border-t ${divider}`}>
-          <span className="text-[12px] font-medium tracking-[-0.01em]">
+        <div className={`flex items-center justify-between mt-1.5 pt-1.5 border-t ${divider}`}>
+          <span className="text-[11.5px] font-medium tracking-[-0.01em]">
             Barrinhas sincronizadas com áudio
           </span>
           <AppleSwitch
@@ -166,11 +166,27 @@ export function SettingsPanel({
             isDark={isDark}
           />
         </div>
+
+        <div className={`flex items-center justify-between mt-1.5 pt-1.5 border-t ${divider}`}>
+          <span className="text-[11.5px] font-medium tracking-[-0.01em]">
+            Notificações e chamadas na Ilha
+          </span>
+          <AppleSwitch
+            checked={settings.enableNotifications}
+            onChange={() =>
+              onUpdate({
+                ...settings,
+                enableNotifications: !settings.enableNotifications,
+              })
+            }
+            isDark={isDark}
+          />
+        </div>
       </div>
 
       {/* Grupo 2: Módulos em lista agrupada com chaves estilo pílula */}
       <div className={`rounded-[16px] px-3 py-2 ${groupBg}`}>
-        <div className="grid grid-cols-2 gap-x-5 gap-y-1.5">
+        <div className="grid grid-cols-2 gap-x-5 gap-y-1">
           {TAB_ITEMS.map((tab) => (
             <div
               key={tab.id}
@@ -190,7 +206,7 @@ export function SettingsPanel({
       </div>
 
       {/* Grupo 3: Posição (slider branco Apple) + Limpar Clipboard */}
-      <div className={`rounded-[16px] px-3 py-2 flex flex-col gap-2 ${groupBg}`}>
+      <div className={`rounded-[16px] px-3 py-2 flex flex-col gap-1.5 ${groupBg}`}>
         <div>
           <div className="flex items-center justify-between text-[12px] mb-1">
             <span className="font-medium tracking-[-0.01em]">
